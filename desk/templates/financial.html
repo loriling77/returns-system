@@ -1,0 +1,41 @@
+{% extends 'base.html' %}
+{% block title %}{{d.invoice_no}} · Accounts{% endblock %}
+{% block content %}
+<a class="back" href="{{url_for('accounts')}}">← Accounts register</a>
+<div class="page-head case-heading">
+  <div><h1>{{d.invoice_no}}</h1><p><a href="{{url_for('detail',cid=c.id)}}">Request R-{{c.id}}</a> · Order {{c.order_ref}}</p></div>
+  <button type="submit" form="settlement-editor">Save</button>
+</div>
+<section class="case-editor" aria-labelledby="settlement-title">
+  <h2 id="settlement-title">{{'Correct settlement references' if d.status=='Reconciled' else 'Record external settlement'}}</h2>
+  <div class="case-indicators"><span class="badge {{d.status|lower|replace(' ','-')}}">{{d.status}}</span>
+    <span class="badge {{deadline.due_class}}">{{deadline.due_label}} · {{deadline.due_date}}</span></div>
+  <p>{{'Saving a correction adds an entry to the accounting history.' if d.status=='Reconciled' else 'Saving the external payment details marks this refund as reconciled.'}}</p>
+  <form id="settlement-editor" method="post">
+    <input type="hidden" name="version" value="{{journal[0].id}}">
+    <p class="field-key"><span aria-hidden="true">*</span> Required fields</p>
+    <div class="form-grid">
+      <label>Credit note reference <span aria-hidden="true">*</span><input name="credit" value="{{d.credit_ref}}" required></label>
+      <label>Payment refund reference <span aria-hidden="true">*</span><input name="payment" value="{{d.payment_ref}}" required></label>
+      <label>Date paid <span aria-hidden="true">*</span><input type="date" name="paid_date" value="{{d.paid_date or today}}" required></label>
+    </div>
+    {% if d.status=='Reconciled' %}<label>Reason for correction <span class="required" aria-hidden="true">*</span><textarea name="reason" required></textarea></label>{% endif %}
+  </form>
+</section>
+<section><h2>Refund details</h2><dl class="metadata">
+  <div><dt>Item</dt><dd>{{d.qty}} × <a href="{{url_for('catalogue_item',sku=d.sku)}}">{{d.sku}}</a>{% if d.replacement_sku %} → <a href="{{url_for('catalogue_item',sku=d.replacement_sku)}}">{{d.replacement_sku}}</a>{% endif %}</dd></div>
+  <div><dt>Reason</dt><dd>{{labels[d.reason]}}</dd></div>
+  <div><dt>Submitted</dt><dd><time datetime="{{c.created}}">{{c.created|uk_datetime}}</time></dd></div>
+  <div><dt>Invoice date</dt><dd>{{d.invoice_date}}</dd></div>
+  {% if email %}<div><dt>Contact customer</dt><dd><form method="post" action="{{url_for('contact',cid=c.id)}}"><button class="email-link" title="Open email draft">{{email}}</button></form></dd></div>{% endif %}
+  {% for label,key in [('Net','net_pence'),('VAT','vat_pence'),('Total refund','gross_pence')] %}
+    <div><dt>{{label}}</dt><dd>{{d.currency}} {{'%.2f'|format(d[key]/100)}}</dd></div>
+  {% endfor %}
+  <div><dt>Approved by</dt><dd>{{d.approved_by}}<small> · {{d.approved_at|uk_datetime}}</small></dd></div>
+</dl>{% if d.approval_note %}<p>{{d.approval_note}}</p>{% endif %}</section>
+<section><h2>Accounting history</h2><ol class="activity">{% for e in journal %}
+<li><strong>{{e.event|capitalize}}</strong> · {{e.actor}}<small><time datetime="{{e.created}}">{{e.created|uk_datetime}}</time></small>
+{% if e.data.credit_ref %}<p>Credit note {{e.data.credit_ref}} · Payment {{e.data.payment_ref}} · Paid {{e.data.paid_date}}</p>{% endif %}
+{% if e.data.correction_reason %}<p>{{e.data.correction_reason}}</p>{% endif %}</li>
+{% endfor %}</ol></section>
+{% endblock %}

@@ -1,53 +1,270 @@
+import csv
+import io
+import json
+import sqlite3
+
 import pytest
 from desk.app import create_app
-from desk import store
+from desk import store, returns as rt
 
 @pytest.fixture
 def desk(tmp_path):
     path=str(tmp_path/"desk.sqlite")
-    return create_app(path).test_client(),store.connect(path)
+    app=create_app(path)
+    app.testing=True
+    db=store.connect(path)
+    from desk.staff import create_account
+    create_account(db,"reviewer@bathroomspareparts.co.uk","Fictional-demo-123")
+    client=app.test_client()
+    client.post("/staff/login",data=dict(email="reviewer@bathroomspareparts.co.uk",password="Fictional-demo-123"))
+    yield client,db
+    db.close()
 
-def case(db,ref):
-    return next(c for c in store.cases(db) if c["order_ref"]==ref)
+def post_form(client,reason="wrong",details="Label B208",headers=None,**kw):
+    fields=dict(contact_email="contact@example.test",step="submit",order_ref="10482",code="DEMO-10482",sku="A104",qty="1",reason=reason,details=details)
+    from html.parser import HTMLParser
+    class Ticket(HTMLParser):
+        def handle_starttag(self,tag,attrs):
+            attrs=dict(attrs)
+            if tag=="input" and attrs.get("name")=="ticket":
+                fields["ticket"]=attrs["value"]
+    Ticket().feed(client.get("/request").data.decode())
+    return client.post("/request",data={**fields,**kw},headers={"Accept":"application/json",**(headers or {})})
 
-def submit(client,c,action,note):
-    return client.post(f"/case/{c['id']}/act",data=dict(version=c["version"],action=action,note=note,actor="Alex"),follow_redirects=True)
+def act(client,db,cid,action,note,**kw):
+    url=f"/accounts/approve/{cid}" if action=="refund" else f"/case/{cid}/act"
+    return client.post(url,data=dict(version=rt.case(db,cid)["version"],actor="Demo reviewer",action=action,note=note,**kw))
 
-def test_queue_and_inbox(desk):
+def test_old_mail_routes_removed_and_staff_local(desk):
+    client,_=desk
+    assert client.get("/inbox").status_code==client.get("/outbox").status_code==404
+    assert client.get("/counter").status_code == client.post("/counter").status_code == 404
+    assert b"/counter" not in client.get("/staff").data
+    assert b"Accounts" in client.get("/staff").data
+    assert client.get("/accounts",environ_base={"REMOTE_ADDR":"192.0.2.10"}).status_code==403
+
+def test_customer_tracking_and_internal_visibility(desk):
     client,db=desk
+    assert b"Check the order number" in client.post("/request",data=dict(order_ref="10482",code="bad")).data
+    page=client.post("/request",data=dict(order_ref="10482",code="DEMO-10482")).data
+    assert b"Ceramic valve insert" in page
+    response=post_form(client)
+    assert response.status_code==200
+    cid=response.json["reference"]
+    act(client,db,cid,"finding","Internal warehouse finding")
+    act(client,db,cid,"status","Please add a label photo.",status="Progressing")
     page=client.get("/").data
-    assert b"Needs review" in page and page.index(b"#10485")<page.index(b"#10482")
-    assert b"Simulated outbox" in client.get("/outbox").data
-    assert b"Load customer reply" in client.get("/inbox").data
-    for c in store.cases(db):
-        assert client.get(f"/case/{c['id']}").status_code==200
+    assert b"Progressing" not in page and b"Please add a label photo." not in page and b"Internal warehouse finding" not in page
+    assert "Location" not in response.headers
+    assert rt.case(db,cid)["status"]=="Progressing"
+    assert client.get("/r/not-a-valid-token").status_code==404
 
-def test_wrong_item_handoff_and_close(desk):
-    client,db=desk
-    c=case(db,"10482")
-    assert b"label.png" in client.get(f"/case/{c['id']}").data
-    assert b"Return finding" in submit(client,c,"approve","Please check item and label.").data
-    assert b"Final review" in submit(client,case(db,"10482"),"finding","Wrong item confirmed.").data
-    assert b"This case is closed" in submit(client,case(db,"10482"),"close","Your replacement has been approved.").data
-    assert b"Your replacement has been approved" in client.get("/outbox").data
+@pytest.mark.parametrize("reason",list(rt.REASONS))
+def test_all_reasons(desk,reason):
+    client,_=desk
+    assert post_form(client,reason,{"shortage":"0","cancellation":""}.get(reason,"Sample information")).status_code==200
 
-def test_incoming_photo_updates_one_case_once(desk):
+def test_refund_journal_and_export(desk):
     client,db=desk
-    original=case(db,"10483")
-    assert original["status"]=="waiting"
-    count=len(store.outbox(db))
+    cid=post_form(client).json["reference"]
+    act(client,db,cid,"refund","Accepted one returned unit.")
+    rec=next(r for r in rt.register(db) if r["case_id"]==cid)
+    assert (rec["net_pence"],rec["vat_pence"],rec["gross_pence"])==(1000,200,1200)
+    assert rec["status"]=="Awaiting reconciliation"
+    def reconcile(credit,reason=""):
+        version=db.execute("SELECT MAX(id) FROM refund_journal WHERE case_id=?",(cid,)).fetchone()[0]
+        from datetime import date
+        return client.post(f"/accounts/{cid}",data=dict(credit=credit,payment="PAY-1",paid_date=date.today().isoformat(),actor="Pat",reason=reason,version=version))
+    reconcile("CN-1")
+    reconcile("CN-2")
+    reconcile("CN-2","Correct reference typo")
+    history=db.execute("SELECT record FROM refund_journal WHERE case_id=? ORDER BY id",(cid,)).fetchall()
+    assert [json.loads(r[0])["credit_ref"] for r in history]==["","CN-1","CN-2"]
+    assert b"Correct reference typo" in client.get(f"/accounts/{cid}").data
+    export=list(csv.DictReader(io.StringIO(client.get("/accounts/export.csv").data.decode())))
+    assert any(x["case_id"]==str(cid) and x["status"]=="Reconciled" for x in export)
+    with pytest.raises(sqlite3.IntegrityError):
+        db.execute("DELETE FROM refund_journal WHERE case_id=?",(cid,))
+
+def test_exchange_credits_only_difference(desk):
+    client,db=desk
+    cid=post_form(client,"exchange","B208").json["reference"]
+    act(client,db,cid,"refund","Lower-priced replacement",refund_type="exchange")
+    record=next(r for r in rt.register(db) if r["case_id"]==cid)
+    assert (record["net_pence"],record["vat_pence"],record["gross_pence"])==(250,50,300)
+
+def test_home_form_photo_submission_and_review(desk):
+    from pathlib import Path
+    client,db=desk
+    assert client.get("/shop").status_code == 404
+    assert b"/shop" not in client.get("/staff").data
+    form=client.get("/").data
+    assert all(field in form for field in (b'name="reason"',b'name="order_ref"',b'name="photos"'))
+    image=(Path(__file__).parents[1]/"demo/images/damage.png").read_bytes()
+    result=post_form(client,"damage","Cracked on arrival",sku="",photos=(io.BytesIO(image),"proof.png"))
+    assert result.status_code==200
+    cid=result.json["reference"]
+    assert b"proof.png" in client.get(f"/case/{cid}").data
+    act(client,db,cid,"status","",status="Progressing")
+    assert b"Progressing" not in client.get("/").data
+    assert rt.events(db,cid)[-1]["actor"]=="reviewer@bathroomspareparts.co.uk"
+
+def test_browser_form_receipt(desk):
+    client,db=desk
+    headers={"Origin":"null","Sec-Fetch-Site":"same-origin"}
+    response=post_form(client,headers=headers)
+    assert response.status_code==200
+    cid=response.json["reference"]
+    assert response.json=={"reference":cid,"email":"contact@example.test"}
+    assert "Location" not in response.headers
+    assert client.get("/request").headers["Referrer-Policy"]=="same-origin"
+    for origin in ("https://other.example","null"):
+        assert post_form(client,headers={"Origin":origin,"Sec-Fetch-Site":"cross-site"}).status_code==403
+
+def test_submission_popup_once_after_queue_entry(desk):
+    client,db=desk
+    cid=post_form(client).json["reference"]
+    assert f'href="/case/{cid}"'.encode() in client.get("/staff").data
+    receipt=client.get("/").data
+    assert b'id="submission-receipt"' in receipt and b"Request sent successfully" in receipt
+    assert b'aria-labelledby="confirmation-title" open' not in client.get("/").data
+
+def test_staff_login_and_public_home(desk):
+    staff,db=desk
+    guest=staff.application.test_client()
+    home=guest.get("/")
+    assert b'name="reason"' in home.data and b"Staff login" in home.data
+    assert b"Returns review desk" not in home.data
+    for route in ("/staff","/case/1","/accounts","/accounts/export.csv"):
+        assert guest.get(route).headers["Location"].endswith("/staff/login")
+    assert guest.post("/staff/login",data=dict(email="reviewer@bathroomspareparts.co.uk",password="incorrect")).status_code==401
+    response=guest.post("/staff/login",data=dict(email=" REVIEWER@BATHROOMSPAREPARTS.CO.UK ",password="Fictional-demo-123"),follow_redirects=True)
+    assert b"Review queue" in response.data
+    assert b'10482' in guest.get("/staff?q=10482").data
+    assert b'href="/case/2"' not in guest.get("/staff?q=10482").data
+    guest.post("/staff/logout")
+    assert guest.get("/staff").headers["Location"].endswith("/staff/login")
+
+def test_status_changes_move_queue_row_and_leave_accounts_alone(desk):
+    client,db=desk
+    cid=post_form(client).json["reference"]
+    for target, tab in (("Progressing","waiting"),("Completed","closed"),("Needs review","active")):
+        act(client,db,cid,"status","",status=target)
+        assert rt.case(db,cid)["status"]==target
+        queue=client.get("/staff?tab="+tab).data
+        assert b"Status" in queue and b"Open" in queue
+        assert f'href="/case/{cid}"'.encode() in queue
+        assert target.encode() not in client.get("/").data
+    assert not any(item["case_id"]==cid for item in rt.register(db))
+
+def test_customer_contact_and_simplified_case(desk):
+    client,db=desk
+    response=post_form(client)
+    cid=response.json["reference"]
+    page=client.get(f"/case/{cid}").data
+    assert b"AI evidence review" not in page
+    assert b"Contact customer" in page and b"contact@example.test" in page
+    assert all(x not in page for x in (b"Customer-visible note",b"Case notes",b"Refund approval",b'name="note"'))
+    assert b"mailto:" not in client.get("/").data
+    assert client.get(f"/accounts/approve?ref=R-{cid}").headers["Location"].endswith(f"/accounts/approve/{cid}")
+
+def test_queue_oldest_needs_review_first_in_uk_time(desk):
+    client,db=desk
+    with db:
+        db.execute("UPDATE form_cases SET created='2026-01-01T09:00:00+00:00'")
+        db.execute("UPDATE form_cases SET created='2026-07-01T09:00:00+00:00' WHERE id=1")
+    page=client.get("/staff").data
+    assert b"Submitted (UK time)" in page
+    assert b"01 Jul 2026, 10:00:00 BST" in page
+    assert b"01 Jan 2026, 09:00:00 GMT" in page
+    assert page.index(b'/case/4"') < page.index(b'/case/9"') < page.index(b'/case/1"') < page.index(b'/case/3"')
+
+@pytest.mark.parametrize("email",["", "invalid"])
+def test_contact_email_required(desk,email):
+    client,db=desk
+    count=db.execute("SELECT COUNT(*) FROM form_cases").fetchone()[0]
+    assert b"Enter a valid contact email" in post_form(client,contact_email=email).data
+    assert db.execute("SELECT COUNT(*) FROM form_cases").fetchone()[0]==count
+
+@pytest.mark.parametrize("action", ["status","cancel_refund"])
+def test_cancellation_completion_posts_invoice_once(desk,action):
+    client,db=desk
+    cid=db.execute("SELECT id FROM form_cases WHERE reason='cancellation'").fetchone()[0]
     for _ in range(2):
-        assert client.post("/demo/reply",follow_redirects=True).status_code==200
-    after=case(db,"10483")
-    assert (after["id"],after["status"],len(after["thread"]))==(original["id"],"review",2)
-    assert len(store.outbox(db))==count
+        act(client,db,cid,action,"",status="Completed")
+    assert rt.case(db,cid)["status"]=="Completed"
+    record,=[r for r in rt.register(db) if r["case_id"]==cid]
+    assert (record["net_pence"],record["vat_pence"],record["gross_pence"])==(1000,200,1200)
+    assert record["status"]=="Awaiting reconciliation"
+    events=[e for e in rt.events(db,cid) if e["event"]=="Cancellation refund approved"]
+    assert len(events)==1 and events[0]["actor"]=="reviewer@bathroomspareparts.co.uk"
+    assert record["invoice_no"].encode() in client.get("/accounts").data
 
-def test_policy_and_packing(desk):
+def test_dispatched_cancellation_returns_to_staff_without_accounts_entry(desk):
     client,db=desk
-    c=case(db,"10484")
-    page=client.get(f"/case/{c['id']}").data
-    assert b"28-day" in page and b"30-day" in page
-    cancellation=case(db,"10485")
-    client.post("/demo/packing")
-    assert b"packing" in submit(client,cancellation,"approve","Cancel before dispatch.").data
-    assert case(db,"10485")["status"]=="review"
+    cid=post_form(client,"cancellation","").json["reference"]
+    act(client,db,cid,"status","",status="Completed")
+    assert rt.case(db,cid)["status"]=="Needs review"
+    assert not any(r["case_id"]==cid for r in rt.register(db))
+
+def test_warehouse_task_and_audit(desk):
+    client,db=desk
+    cid=post_form(client,"shortage","0").json["reference"]
+    for _ in range(2):
+        act(client,db,cid,"contact_warehouse","")
+    assert rt.case(db,cid)["status"]=="Progressing"
+    assert f"R-{cid}".encode() in client.get("/staff/warehouse",follow_redirects=True).data
+    act(client,db,cid,"warehouse_finding","",finding="One unit missing from parcel")
+    assert f'href="/case/{cid}"'.encode() in client.get("/staff?q=One+unit+missing+from+parcel").data
+    events=rt.events(db,cid)
+    assert sum(e["event"]=="Warehouse check requested" for e in events)==1
+    assert events[-1]["actor"]=="reviewer@bathroomspareparts.co.uk"
+    assert not any(r["case_id"]==cid for r in rt.register(db))
+    response=client.post(f"/case/{cid}/contact")
+    assert response.headers["Location"].startswith("mailto:contact@example.test")
+    assert rt.events(db,cid)[-1]["event"]=="Customer email draft requested"
+
+def test_partial_order_and_request_search(desk):
+    client,_=desk
+    assert b'10482' in client.get("/staff?q=1048").data
+    assert b'href="/case/1"' in client.get("/staff?q=r-1").data
+
+def test_queue_shows_assigned_work_and_one_editor(desk):
+    client,_=desk
+    assert b"Issue refund" in client.get("/staff").data
+    case=client.get("/case/4").data
+    assert b'id="case-editor"' in case and b'form="case-editor"' in case
+    assert b'cancel_refund' not in case
+    assert client.get("/staff/catalogue/A104").location.startswith("https://www.bathroomspareparts.co.uk/")
+
+def test_save_changes_together_and_roll_back_on_stale_version(desk):
+    client,db=desk
+    cid=post_form(client,"shortage","0").json["reference"]
+    data=dict(version=1,status="Progressing",assigned_action="Warehouse: send replacement",
+              target_day="2026-12-02",finding="One missing insert verified")
+    client.post(f"/case/{cid}/save",data=data)
+    c=rt.case(db,cid)
+    assert (c["status"],c["assigned_action"],c["target_day"],c["version"])==("Progressing","Warehouse: send replacement","2026-12-02",2)
+    before=rt.events(db,cid)
+    client.post(f"/case/{cid}/save",data={**data,"status":"Completed"})
+    assert rt.case(db,cid)==c and rt.events(db,cid)==before
+    assert f'href="/case/{cid}"'.encode() in client.get("/staff?q=missing+insert+verified&status=Progressing").data
+    assert f'href="/case/{cid}"'.encode() not in client.get("/staff?q=missing+insert+verified&status=Completed").data
+
+def test_refund_guard_rolls_back_editor(desk):
+    client,db=desk
+    cid=post_form(client,"cancellation","").json["reference"]
+    before=rt.case(db,cid)
+    client.post(f"/case/{cid}/save",data=dict(version=before["version"],status="Completed",
+        assigned_action="Issue refund",target_day="2026-12-03"))
+    assert rt.case(db,cid)==before
+    assert not any(r["case_id"]==cid for r in rt.register(db))
+
+def test_accounts_searches_audit_and_filters_export(desk):
+    client,db=desk
+    rec=rt.register(db)[0]
+    page=client.get("/accounts?q=unused+valve").data
+    assert rec["invoice_no"].encode() in page
+    assert rec["invoice_no"].encode() not in client.get("/accounts?invoice=absent").data
+    assert rec["invoice_no"].encode() in client.get("/accounts/export.csv?q=unused+valve").data
+    assert rec["invoice_no"].encode() not in client.get("/accounts/export.csv?sku=absent").data

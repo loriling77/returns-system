@@ -1,4 +1,23 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{% block title %}Returns desk{% endblock %} · Bathroom Spare Parts</title><link rel="stylesheet" href="{{ url_for('static',filename='desk.css') }}"></head><body>
-<header><a class="brand" href="/">Bathroom Spare Parts <span>/</span> Returns desk</a><nav aria-label="Main"><a class="{{ 'on' if page=='queue' }}" href="/">Review queue</a><a class="{{ 'on' if page=='inbox' }}" href="/inbox">Demo inbox</a><a class="{{ 'on' if page=='outbox' }}" href="/outbox">Outbox</a></nav></header>
-<main>{% for msg in get_flashed_messages() %}<p class="notice" role="status">{{msg}}</p>{% endfor %}{% block content %}{% endblock %}</main>
-<footer>Bathroom Spare Parts challenge prototype <span>Fictitious orders · Local demo</span></footer></body></html>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Home{% endblock %} | BathroomSpareParts Returns Portal</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='desk.css') }}">
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+  <header class="site-header {{ 'public-header' if public else '' }}">
+    <div class="header-inner">
+      <a class="brand" href="{{ '/' if public else '/staff' }}" aria-label="BathroomSpareParts Returns Portal home"><span class="brand-name">BathroomSpareParts</span><span class="brand-divider" aria-hidden="true"></span><span class="brand-service">Returns Portal</span></a>
+      {% if not public %}
+      <nav class="primary-nav" aria-label="Staff navigation"><a class="{{ 'on' if page == 'queue' else '' }}" {% if page == 'queue' %}aria-current="page"{% endif %} href="/staff">Review queue</a><a class="{{ 'on' if page == 'accounts' else '' }}" {% if page == 'accounts' %}aria-current="page"{% endif %} href="/accounts">Accounts</a></nav>
+      <div class="staff-session"><span class="staff-email">{{ g.staff_email }}</span><form method="post" action="/staff/logout"><button class="header-button" type="submit">Log out</button></form></div>
+      {% elif request.endpoint != 'login' %}<a class="staff-link" href="{{ '/staff' if g.staff_email else '/staff/login' }}">{{ 'Staff desk' if g.staff_email else 'Staff login' }}</a>{% endif %}
+    </div>
+  </header>
+  <main id="main-content" tabindex="-1">{% for msg in get_flashed_messages() %}<p class="notice" role="status">{{ msg }}</p>{% endfor %}{% block content %}{% endblock %}</main>
+  <footer class="site-footer"><div class="footer-inner"><span>BathroomSpareParts Returns Portal <small>Fictitious orders · Local demo</small></span><nav aria-label="Policies"><a href="https://www.bathroomspareparts.co.uk/returns-policy-31-w.asp">Returns policy</a><a href="https://www.bathroomspareparts.co.uk/faq-37-w.asp">FAQ</a></nav></div></footer>
+</body>
+</html>

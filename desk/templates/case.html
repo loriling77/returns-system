@@ -1,12 +1,50 @@
-{% extends 'base.html' %}{% block content %}<a class="back" href="/">&larr; Review queue</a>
-<h1>{{case.thread[0].subject}}</h1><p class="intro">Order {{d.order_ref or 'unmatched'}} · {{case.owner}} · {{states[case.status]}}</p>
-<div class="layout"><div>
-<section><h2>Decision summary</h2><p>{{d.detail}}</p>{% if order %}<p><b>Order record</b> · {{order.packing}} · updated {{order.updated_at}}</p>{% for line in order.lines %}<p>{{line.qty}} × {{line.name}} · <code>{{line.sku}}</code></p>{% endfor %}{% endif %}
-{% for flag in d.flags %}<p class="notice">{{flag}}</p>{% endfor %}{% if d.missing %}<p><b>Outstanding</b> · {{d.missing|join(', ')}}</p>{% endif %}<div class="links"><a href="https://www.bathroomspareparts.co.uk/returns-policy-31-w.asp">Returns policy ↗</a><a href="https://www.bathroomspareparts.co.uk/faq-37-w.asp">Returns FAQ ↗</a></div></section>
-<section><h2>Email and evidence</h2>{% for m in case.thread %}<article><strong>{{m.sender}}</strong> <small>{{m.received_at}}</small><p class="body">{{m.body}}</p>
-{% for a in m.attachments %}{% if a.mime in ['image/jpeg','image/png','image/webp'] %}<details><summary>{{a.name}}</summary><img class="evidence" src="data:{{a.mime}};base64,{{a.data}}" alt="{{a.name}}"></details>{% else %}<p>Attachment · {{a.name}}</p>{% endif %}{% endfor %}
-<details><summary>Extracted evidence · {{m.extraction.mode}}</summary>{% for o in m.extraction.observations %}<p>{{o.field|replace('_',' ')}} · <b>{{o.value}}</b><small>{{o.source_type}} / {{o.source_id}}</small></p>{% endfor %}{% for issue in m.extraction.issues %}<p>{{issue}}</p>{% endfor %}</details></article>{% endfor %}</section></div><aside>
-<section><h2>Staff action</h2>{% if case.status!='closed' %}<form method="post" action="/case/{{case.id}}/act"><label>Demo reviewer<select name="actor"><option>Alex · Customer service</option><option {{ "selected" if case.owner|lower=="warehouse" }}>Sam · Warehouse</option><option {{ "selected" if case.owner|lower=="technical" }}>Bea · Technical</option></select></label><input type="hidden" name="version" value="{{case.version}}">
-{% if case.status=='waiting' %}<p>{{d.request}}</p><button name="action" value="takeover">Take over case</button>{% else %}<p>{{d.next_action if case.status=="review" else ""}}</p><label for="note">{{'Team finding' if case.status=='assigned' else ('Customer response' if case.status=='final' else ('Handoff note' if d.target in ['Warehouse','Technical'] else 'Approved customer response'))}}</label><textarea name="note" id="note" {% if d.proposed_action=="return_instructions" and case.status=="review" %}readonly{% endif %} required>{{draft}}</textarea>
-{% set action={'assigned':'finding','final':'close','review':'approve'}[case.status] %}<button name="action" value="{{action}}">{{{'finding':'Return finding to customer service','close':'Approve response and close','approve':'Approve action'}[action]}}</button>{% endif %}</form>{% else %}<p>This case is closed.</p>{% endif %}</section>
-<section><h2>Case history</h2>{% for event in case.history|reverse %}<article><strong>{{{'ingest':'Email received','approve':'Action approved','takeover':'Staff took over','finding':'Finding recorded','close':'Case closed','packing_changed':'Packing status changed'}.get(event.action,event.action)}}</strong><small>{{event.actor}} · {{event.at[:16]|replace('T',' ')}} UTC</small><p>{{event.note}}</p></article>{% endfor %}</section></aside></div>{% endblock %}
+{% extends 'base.html' %}
+{% block title %}Request R-{{c.id}}{% endblock %}
+{% block content %}
+<a class="back" href="{{url_for('queue')}}">← Review queue</a>
+<div class="page-head case-heading"><div>
+  <h1>Request R-{{c.id}}</h1>
+  <p>{{labels[c.reason]}} · Order {{c.order_ref}}</p>
+</div><button type="submit" form="case-editor">Save</button></div>
+
+<section class="case-editor" aria-labelledby="handling-title">
+  <h2 id="handling-title">Request handling</h2>
+  <div class="case-indicators"><span class="badge {{c.status|lower|replace(' ','-')}}">{{c.status}}</span>
+  <span class="badge {{c.due_class}}">{{c.due_label}} · {{c.due_date}}</span></div>
+  <form method="post" action="{{url_for('save_case',cid=c.id)}}" id="case-editor">
+    <input name="version" type="hidden" value="{{c.version}}">
+    <p class="field-key"><span aria-hidden="true">*</span> Required fields</p>
+    <div class="form-grid">
+      <label>Request status <span aria-hidden="true">*</span><select name="status" required>{% for name in statuses %}<option {{'selected' if name==c.status}}>{{name}}</option>{% endfor %}</select></label>
+      <label>Assigned action <span aria-hidden="true">*</span><select name="assigned_action" required>{% for name in assignments %}<option {{'selected' if name==c.assigned_action}}>{{name}}</option>{% endfor %}</select></label>
+      <label>Due date <span aria-hidden="true">*</span><input type="date" name="target_day" value="{{c.due_date}}" required></label>
+    </div>
+    <label id="finding-label">Warehouse finding <small>(optional)</small><textarea name="finding" rows="2">{{warehouse_task.finding or '' if warehouse_task else ''}}</textarea></label>
+    <p id="refund-hint" {% if c.reason!='cancellation' and c.assigned_action!='Issue refund' or has_refund %}hidden{% endif %}>Saving as Completed authorises the refund for {{c.qty}} × {{c.sku}} and records it in Accounts.</p>
+    {% if has_refund %}<a href="{{url_for('financial',cid=c.id)}}">View refund in Accounts</a>{% endif %}
+  </form>
+</section>
+<section aria-labelledby="details-title"><h2 id="details-title">Customer request</h2>
+  <p class="body">{{c.original or 'Cancellation requested.'}}</p>
+  <dl class="metadata">
+    <div><dt>Customer</dt><dd>{{order.name}}</dd></div>
+    <div><dt>Contact customer</dt><dd>{% set email=c.contact_email or order.email %}{% if email %}<form method="post" action="{{url_for('contact',cid=c.id)}}"><button class="email-link" title="Open email draft">{{email}}</button></form>{% else %}No email supplied{% endif %}</dd></div>
+    <div><dt>Item requested</dt><dd>{{c.qty}} × <a href="{{url_for('catalogue_item',sku=c.sku)}}" title="View representative catalogue item">{{c.item_name}} ({{c.sku}})</a></dd></div>
+    <div><dt>Submitted</dt><dd><time datetime="{{c.created}}">{{c.created|uk_datetime}}</time></dd></div>
+    <div><dt>Fulfilment</dt><dd>{{order.packing|capitalize}}</dd></div>
+    <div><dt>Invoice</dt><dd>{{order.invoice_no}} · {{order.invoice_date}}</dd></div>
+  </dl>
+  {% for event in history if event.attachments %}{% for photo in event.attachments %}<details><summary>View {{photo.name}}</summary><img class="evidence" src="data:{{photo.mime}};base64,{{photo.data}}" alt="Customer attachment: {{photo.name}}"></details>{% endfor %}{% endfor %}
+</section>
+<section><h2>Activity</h2><ol class="activity">{% for e in history|reverse %}<li><strong>{{e.event}}</strong> · {{e.actor}}<small><time datetime="{{e.created}}">{{e.created|uk_datetime}}</time></small>{% if e.note and e.event!='Submitted' %}<p class="body">{{e.note}}</p>{% endif %}</li>{% endfor %}</ol></section>
+<script>
+const editor=document.getElementById('case-editor');
+function syncFields(){
+  const isWarehouse=editor.elements.assigned_action.value.startsWith('Warehouse:');
+  document.getElementById('finding-label').hidden=!isWarehouse && !{{(warehouse_task is not none)|tojson}};
+  document.getElementById('refund-hint').hidden={{has_refund|tojson}} || !({{(c.reason=='cancellation')|tojson}} || editor.elements.assigned_action.value==='Issue refund');
+}
+editor.addEventListener('change',syncFields);
+syncFields();
+</script>
+{% endblock %}

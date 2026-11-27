@@ -1,0 +1,24 @@
+{% extends 'base.html' %}{% from 'table_headers.html' import choice, date_header, due_header with context %}{% block title %}Accounts{% endblock %}{% block content %}
+<div class="page-head"><h1>Accounts</h1><a class="btn" data-export href="{{url_for('export',**request.args.to_dict())}}"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="2" y="2" width="16" height="16" rx="2"/><path d="M2 7h16M2 12h16M8 7v11"/></svg> Export CSV</a></div>
+{% if outstanding %}<section><h2>Cancellations awaiting approval</h2>{% for c in outstanding %}<p><a href="/accounts/approve/{{c.id}}">Review R-{{c.id}}</a> · Order {{c.order_ref}}</p>{% endfor %}</section>{% endif %}
+<form id="accounts-filters" data-live-table method="get" action="/accounts">
+<div class="table-toolbar"><input type="search" name="q" value="{{query}}" aria-label="Search accounting records" placeholder="Search"><noscript><button>Search</button></noscript><a href="/accounts" class="table-reset">Clear filters</a></div>
+<div class="tablewrap" tabindex="0" role="region" aria-label="Refund register"><table class="data-table">
+<caption class="sr-only">Refund register. Submission times are in UK local time. Amounts are in the invoice currency.</caption>
+<thead><tr>
+      <th scope="col">Open</th><th scope="col">Request ID</th><th scope="col">Order</th>
+      {{choice('Status','status',[('Awaiting reconciliation','Awaiting reconciliation'),('Reconciled','Reconciled')])}}
+      {{date_header('Recently updated first')}}{{due_header()}}
+      {{choice('Reason','reason',labels.items())}}
+      <th scope="col">Item</th>
+      {% for label in ['Invoice','Net','VAT','Gross'] %}<th scope="col">{{label}}</th>{% endfor %}
+    </tr></thead>
+<tbody data-table-results>{% for a in items %}<tr><td><a class="table-open" href="/accounts/{{a.case_id}}" aria-label="Open accounts record for R-{{a.case_id}}">Open</a></td><td>R-{{a.case_id}}</td><td>{{a.order_ref}}</td>
+<td><span class="badge {{a.status|lower|replace(' ','-')}}">{{a.status}}</span></td>
+<td><time datetime="{{a.created}}">{{a.created|uk_datetime}}</time></td>
+<td><span class="badge {{a.due_class}}">{{a.due_label}}</span><small>{{a.due_date}}</small></td>
+<td class="reason-column">{{labels[a.reason]}}</td><td><a href="{{url_for('catalogue_item',sku=a.sku)}}">{{a.sku}}</a> × {{a.qty}}</td>
+<td>{{a.invoice_no}}<small>{{a.invoice_date}}</small></td>{% for key in ['net_pence','vat_pence','gross_pence'] %}<td class="money">{{a.currency}} {{'%.2f'|format(a[key]/100)}}</td>{% endfor %}</tr>
+{% else %}<tr><td colspan="12">No matching accounts records.</td></tr>{% endfor %}</tbody></table></div><p class="result-count" data-count role="status">{{items|length}} records</p></form>
+
+<script src="{{url_for('static',filename='tables.js')}}" defer></script>{% endblock %}

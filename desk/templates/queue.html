@@ -1,4 +1,34 @@
-{% extends 'base.html' %}{% block content %}
-<h1>Returns review desk</h1><p class="intro">Review the evidence, approve a handoff or resolve a return.</p>
-<div class="tabs">{% for key,name in [('active','Needs review'),('waiting','Waiting for customer'),('closed','Closed'),('all','All cases')] %}<a class="{{'active' if tab==key}}" href="/?tab={{key}}">{{name}} <b>{{counts[key]}}</b></a>{% endfor %}</div>
-<div class="tablewrap"><table><thead><tr><th>Case / order</th><th>Return reason</th><th>Received</th><th>Owner</th><th>Next action</th></tr></thead><tbody>{% for c in items %}{% set d=c.decision %}<tr><td><a href="/case/{{c.id}}">#{{d.order_ref or ('case ' ~ c.id)}}</a></td><td><strong>{% for r in d.reasons %}{{labels.get(r,r)}}{{', ' if not loop.last}}{% else %}Unclassified{% endfor %}</strong>{% if 'cancellation' in d.reasons and c.status=='review' %}<small class="urgent">Time sensitive</small>{% endif %}</td><td title="{{c.thread[0].received_at}}">{{c.thread[0].received_at|age}}</td><td>{{c.owner}}</td><td><a class="mutelink" href="/case/{{c.id}}">{{'Read team finding' if c.status=='final' else ('Record finding' if c.status=='assigned' else ('View completed case' if c.status=='closed' else d.next_action))}} &rarr;</a></td></tr>{% else %}<tr><td colspan="5">No cases here.</td></tr>{% endfor %}</tbody></table></div>{% endblock %}
+{% extends 'base.html' %}{% from 'table_headers.html' import choice, date_header, due_header with context %}
+{% block content %}
+<div class="desk-page-heading"><h1>Review queue</h1></div>
+<form id="queue-filters" class="table-filters" data-live-table method="get" action="{{ url_for('queue') }}">
+  <div class="table-toolbar">
+    <input type="search" name="q" value="{{ query }}" placeholder="Search" aria-label="Search requests" autocomplete="off">
+    <noscript><button type="submit">Search</button></noscript>
+    <a class="table-reset" href="{{ url_for('queue') }}">Clear filters</a>
+  </div>
+  <div class="tablewrap" tabindex="0" role="region" aria-label="Review queue"><table class="data-table"><caption class="sr-only">Review queue. Submission times are in UK local time.</caption>
+    <thead><tr>
+      <th scope="col">Open</th><th scope="col">Request ID</th><th scope="col">Order</th>
+      {{choice('Status','status',[('Needs review','Needs review'),('Progressing','Progressing'),('Completed','Completed')])}}
+      {{date_header('Needs review first, then oldest')}}{{due_header()}}
+      {{choice('Reason','reason',labels.items())}}
+      <th scope="col">Item</th>
+      <th scope="col">Assigned action</th>
+    </tr></thead>
+    <tbody data-table-results>
+      {% for c in items %}<tr>
+        <td><a class="table-open" href="{{ url_for('detail', cid=c.id) }}">Open<span class="sr-only"> request R-{{ c.id }}</span></a></td>
+        <td class="table-id">R-{{ c.id }}</td><td>{{ c.order_ref }}</td>
+        <td><span class="badge {{ c.status|lower|replace(' ','-') }}">{{ c.status }}</span></td>
+        <td><time datetime="{{ c.created }}">{{ c.created|uk_datetime }}</time></td>
+        <td><span class="badge {{ c.due_class }}">{% if c.due_date %}<time datetime="{{ c.due_date }}">{{ c.due_label }}</time>{% else %}{{ c.due_label }}{% endif %}</span><small>{{ c.due_date }}</small></td>
+        <td class="reason-column">{{ labels[c.reason] }}</td>
+        <td><a href="{{ url_for('catalogue_item', sku=c.sku) }}">{{ c.item_name }}</a><small>{{ c.qty }} × {{ c.sku }}</small></td>
+        <td>{{ c.assigned_action }}</td>
+      </tr>{% else %}<tr><td colspan="9" class="table-empty">No requests match these filters.</td></tr>{% endfor %}
+    </tbody>
+  </table></div><p class="result-count" data-count role="status">{{items|length}} requests</p>
+</form>
+<script src="{{ url_for('static', filename='tables.js') }}" defer></script>
+{% endblock %}

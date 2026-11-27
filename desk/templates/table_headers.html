@@ -1,0 +1,17 @@
+{% macro choice(title, key, options, default_label='All', sort=false) -%}
+{% set value = request.args.get(key, '') %}
+<th scope="col"{% if key=='reason' %} class="reason-column"{% endif %}{% if sort %} aria-sort="{{ 'ascending' if value=='oldest' else 'descending' if value=='newest' else 'other' }}"{% endif %}>
+  <button class="header-choice" type="button" popovertarget="choices-{{key}}" aria-label="{{'Sort by' if sort else 'Filter by'}} {{title|lower}}">
+    {{title}} <span aria-hidden="true">{{ ('↑' if value=='oldest' else '↓' if value=='newest' else '↕') if sort else '▾' }}</span>
+  </button>
+  <div class="choice-panel" id="choices-{{key}}" popover>
+    <fieldset><legend>{{'Submission order' if sort else title}}</legend>
+      {% for val, label in [('',default_label)] + options|list %}
+      <label><input type="radio" name="{{key}}" value="{{val}}" {{'checked' if value==val}}> {{label}}</label>
+      {% endfor %}
+    </fieldset>
+  </div>
+</th>
+{%- endmacro %}
+{% macro date_header(default) %}{{choice('Submitted (UK time)','sort',[('oldest','Oldest first'),('newest','Newest first')],default,true)}}{% endmacro %}
+{% macro due_header() %}{{choice('Due','due',[('Overdue','Overdue'),('Due today','Due today'),('Upcoming','Upcoming'),('Closed','Closed')])}}{% endmacro %}

@@ -1,0 +1,7 @@
+{% extends 'base.html' %}{% block title %}Staff login{% endblock %}{% block content %}
+<div class="page-head"><div><h1>Staff login</h1></div></div>
+<section class="login-panel"><p class="form-note"><span class="required" aria-hidden="true">*</span> Required fields</p><form method="post">
+{% if error %}<p class="notice" role="alert">{{error}}</p>{% endif %}
+<label>Company email <span class="required" aria-hidden="true">*</span><input type="email" name="email" autocomplete="username" value="{{request.form.get('email','')}}" required></label>
+<label>Password <span class="required" aria-hidden="true">*</span><input type="password" name="password" autocomplete="current-password" required></label>
+<button class="btn" type="submit">Log in</button></form></section>{% endblock %}

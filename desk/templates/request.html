@@ -1,0 +1,49 @@
+{% extends 'base.html' %}{% block title %}Request a return{% endblock %}{% block content %}
+<div class="page-head"><div><h1>Request a return</h1><p class="intro">Tell us what happened. We’ll use your email if we need more information or have an update.</p></div></div>
+<p id="submit-error" role="alert" class="notice" {% if not error %}hidden{% endif %}>{{error}}</p>
+<section class="request-panel"><p class="form-note"><span class="required" aria-hidden="true">*</span> Required fields</p><form id="request-form" method="post" enctype="multipart/form-data"><input type="hidden" name="ticket" value="{{ticket}}"><input type="hidden" name="step" value="submit">
+<div class="form-grid"><label>Contact email <span class="required" aria-hidden="true">*</span><input name="contact_email" type="email" autocomplete="email" maxlength="254" required value="{{request.form.get('contact_email','')}}"></label>
+<label>Order number <span class="required" aria-hidden="true">*</span><input required name="order_ref" value="{{request.form.get('order_ref',request.args.get('order',''))}}" placeholder="e.g. 10482"></label>
+<label>Order access code <span class="required" aria-hidden="true">*</span><input required type="password" name="code" value="{{request.form.get('code','') if order else ''}}"></label>
+{% if order %}<label>Order item <span class="required" aria-hidden="true">*</span><select name="sku" required>{% for l in order.lines %}<option value="{{l.sku}}" {{'selected' if l.sku==request.form.sku}}>{{l.name}} · {{l.sku}} ({{l.qty}} ordered)</option>{% endfor %}</select></label>{% else %}<label>Item code <span class="optional">(optional)</span><input aria-describedby="item-help" name="sku" value="{{request.form.get('sku','')}}"></label>{% endif %}
+<label>Quantity affected <span class="required" aria-hidden="true">*</span><input name="qty" type="number" min="1" {% if order %}max="{{order.lines|map(attribute='qty')|max}}"{% endif %} value="{{request.form.get('qty',1)}}" required></label>
+<label>Request type <span class="required" aria-hidden="true">*</span><select name="reason" id="reason" required><option value="">Choose a reason</option>{% for k,n in labels.items() %}<option value="{{k}}" {{'selected' if request.form.reason==k}}>{{n}}</option>{% endfor %}</select></label></div>
+{% if not order %}<small id="item-help">For an order with several items, enter the affected item code.</small>{% endif %}
+<label><span id="question">Request details</span><span id="details-required" class="required" aria-hidden="true"> *</span><textarea id="details" name="details" aria-describedby="hint">{{request.form.get('details','')}}</textarea></label><small id="hint"></small>
+<label>Add photos <span class="optional">(optional)</span><input type="file" name="photos" multiple accept="image/png,image/jpeg" aria-describedby="photo-hint"></label><small id="photo-hint">Up to four PNG or JPEG images, 2 MB each.</small><div class="form-actions"><button class="btn" type="submit">Submit request</button></div></form><details><summary>Sample order for this demo</summary><p>Order <b>10482</b> · Access code <b>DEMO-10482</b></p></details></section>
+<dialog id="submission-receipt" aria-labelledby="confirmation-title" {% if receipt %}open{% endif %}>
+<h2 id="confirmation-title">Request sent successfully</h2>
+<p>Your reference is <strong id="reference">{{'R-' ~ receipt.reference if receipt else ''}}</strong>.</p>
+<p>In the live service, a confirmation with this reference would be emailed to <strong id="confirmation-email">{{receipt.email if receipt else ''}}</strong>.</p>
+<form action="{{request.path}}" method="get"><button autofocus>OK</button></form>
+</dialog>
+<script>const prompts={{questions|tojson}};const reason=document.querySelector('#reason');function update(){const pair=prompts[reason.value]||['Request details',''];document.querySelector('#question').textContent=pair[0];document.querySelector('#hint').textContent=pair[1];const required=reason.value!=='cancellation';document.querySelector('#details').required=required;document.querySelector('#details-required').hidden=!required;}reason.addEventListener('change',update);update();
+const form=document.getElementById('request-form');
+const receipt=document.getElementById('submission-receipt');
+const submitError=document.getElementById('submit-error');
+if(receipt.open){receipt.close();receipt.showModal();}
+receipt.addEventListener('cancel',event=>{event.preventDefault();receipt.querySelector('form').requestSubmit();});
+form.addEventListener('submit',async event=>{
+  event.preventDefault();
+  const button=form.querySelector('button');
+  if(button.disabled)return;
+  button.disabled=true;
+  submitError.hidden=true;
+  try {
+    const response=await fetch(form.action,{method:'POST',body:new FormData(form),headers:{Accept:'application/json'}});
+    if(response.status===413)throw new Error('The upload is too large. Choose smaller photos and try again.');
+    const data=await response.json();
+    if(!response.ok){
+      if(data.ticket)form.elements.ticket.value=data.ticket;
+      throw new Error(data.error || 'Submission failed. Please try again.');
+    }
+    document.getElementById('reference').textContent='R-'+data.reference;
+    document.getElementById('confirmation-email').textContent=data.email;
+    receipt.showModal();
+  } catch(error) {
+    submitError.textContent=error.message;
+    submitError.hidden=false;
+    button.disabled=false;
+  }
+});
+</script>{% endblock %}
