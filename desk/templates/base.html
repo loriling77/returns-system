@@ -1,0 +1,4 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{% block title %}Returns desk{% endblock %} · Bathroom Spare Parts</title><link rel="stylesheet" href="{{ url_for('static',filename='desk.css') }}"></head><body>
+<header><a class="brand" href="/">Bathroom Spare Parts <span>/</span> Returns desk</a><nav aria-label="Main"><a class="{{ 'on' if page=='queue' }}" href="/">Review queue</a><a class="{{ 'on' if page=='inbox' }}" href="/inbox">Demo inbox</a><a class="{{ 'on' if page=='outbox' }}" href="/outbox">Outbox</a></nav></header>
+<main>{% for msg in get_flashed_messages() %}<p class="notice" role="status">{{msg}}</p>{% endfor %}{% block content %}{% endblock %}</main>
+<footer>Bathroom Spare Parts challenge prototype <span>Fictitious orders · Local demo</span></footer></body></html>

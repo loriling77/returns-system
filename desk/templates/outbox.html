@@ -1,0 +1,12 @@
+{% extends 'base.html' %}
+{% block content %}
+<h1>Simulated outbox</h1>
+<p class="intro">Customer requests, messages and internal handoffs recorded by the demo.</p>
+{% for m in items|reverse %}
+<section>
+  <small>{{m.created_at[:16]|replace('T',' ')}} UTC · {{m.actor or 'Automatic follow-up'}}</small>
+  <h2>{{m.subject}}</h2><p>To <strong>{{m.recipient}}</strong></p>
+  <p class="body">{{m.body}}</p><a href="/case/{{m.case_id}}">Open case &rarr;</a>
+</section>
+{% else %}<section>No messages recorded yet.</section>{% endfor %}
+{% endblock %}
