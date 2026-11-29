@@ -23,7 +23,7 @@
         <td><span class="badge {{ c.status|lower|replace(' ','-') }}">{{ c.status }}</span></td>
         <td><time datetime="{{ c.created }}">{{ c.created|uk_datetime }}</time></td>
         <td><span class="badge {{ c.due_class }}">{% if c.due_date %}<time datetime="{{ c.due_date }}">{{ c.due_label }}</time>{% else %}{{ c.due_label }}{% endif %}</span><small>{{ c.due_date }}</small></td>
-        <td class="reason-column">{{ labels[c.reason] }}</td>
+        <td class="reason-column">{{ labels[c.reason] }}{% for label, excerpt in c.search_matches %}<small><strong>{{label}}</strong> · {{excerpt}}</small>{% endfor %}</td>
         <td><a href="{{ url_for('catalogue_item', sku=c.sku) }}">{{ c.item_name }}</a><small>{{ c.qty }} × {{ c.sku }}</small></td>
         <td>{{ c.assigned_action }}</td>
       </tr>{% else %}<tr><td colspan="9" class="table-empty">No requests match these filters.</td></tr>{% endfor %}

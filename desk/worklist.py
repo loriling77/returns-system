@@ -48,13 +48,55 @@ def searchable(values):
         return " ".join(searchable(v) for v in values)
     return "" if values is None else str(values)
 
+def queue_match(db, item, order, reason, task, journal, amounts, terms, stamp):
+    """Return excerpts for off-row matches, or None when the row doesn't match."""
+    cid = item["id"]
+    if len(terms) == 1:
+        term = terms[0]
+        if len(term) == 1 and term.isdecimal():
+            return [] if term == str(cid) or term in item["order_ref"] else None
+        if term.startswith("r-") and term[2:].isdecimal():
+            return [] if term == f"r-{cid}" else None
+
+    visible = searchable([f"R-{cid}", item["order_ref"], item["status"], stamp,
+                          item["due_label"], item["due_date"], reason, item["item_name"],
+                          item["sku"], item["qty"], item["assigned_action"]]).casefold()
+    missing = [term for term in dict.fromkeys(terms) if term not in visible]
+    if not missing:
+        return []
+
+    fields = [("Request details", item["original"]), ("Contact email", item["contact_email"]),
+              ("Replacement SKU", item["replacement_sku"]), ("Order", searchable(order))]
+    for event in rt.events(db, cid):
+        fields.extend((event["event"], value) for value in
+                      (event["note"], event["actor"], event["created"], event["event"]))
+        fields.extend(("Attachment", photo.get("name")) for photo in event["attachments"])
+    fields.extend([("Warehouse", searchable(task)), ("Accounts", searchable(journal)),
+                   ("Refund amount", searchable(amounts))])
+    excerpts = []
+    for term in missing:
+        for label, value in fields:
+            if not value:
+                continue
+            start = value.casefold().find(term)
+            if start >= 0:
+                left, right = max(0, start - 30), start + len(term) + 45
+                snippet = ("..." if left else "") + value[left:right] + ("..." if right < len(value) else "")
+                if (label, snippet) not in excerpts:
+                    excerpts.append((label, snippet))
+                break
+        else:
+            return None
+    return excerpts
+
+
 def select_rows(db, params, *, accounts=False):
     financial = {r["case_id"]:r for r in rt.register(db)}
     journals = {}
     for r in db.execute("SELECT case_id,event,record,actor,created FROM refund_journal ORDER BY id"):
         journals.setdefault(r["case_id"],[]).append([r["event"],r["actor"],r["created"],json.loads(r["record"])])
     tasks = {r["case_id"]:dict(r) for r in db.execute("SELECT * FROM warehouse_tasks")}
-    rows = db.execute("""SELECT id,order_ref,sku,qty,reason,original,status,version,created,contact_email,assigned_action,target_day
+    rows = db.execute("""SELECT id,order_ref,sku,qty,reason,original,status,version,created,contact_email,assigned_action,target_day,replacement_sku
         FROM form_cases ORDER BY CASE WHEN status='Needs review' THEN 0 ELSE 1 END, created, id""")
     results = []
     terms = params.get("q","").casefold().split()
@@ -77,10 +119,17 @@ def select_rows(db, params, *, accounts=False):
         if terms:
             amounts = [f"{adjustment[k]/100:.2f}" for k in ("net_pence","vat_pence","gross_pence")] if adjustment else []
             stamp = datetime.fromisoformat(item["created"]).astimezone(UK).strftime("%d %b %Y %H:%M:%S %Z")
-            haystack = searchable([f"R-{cid}",item,reason,order,rt.events(db,cid),tasks.get(cid),
-                                   journals.get(cid),amounts,stamp]).casefold()
-            if not all(term in haystack for term in terms):
-                continue
+            if accounts:
+                haystack = searchable([f"R-{cid}",item,reason,order,rt.events(db,cid),tasks.get(cid),
+                                       journals.get(cid),amounts,stamp]).casefold()
+                if not all(term in haystack for term in terms):
+                    continue
+            else:
+                excerpts = queue_match(db, item, order, reason, tasks.get(cid), journals.get(cid),
+                                       amounts, terms, stamp)
+                if excerpts is None:
+                    continue
+                item["search_matches"] = excerpts
         results.append(item)
     if params.get("sort") in ("oldest", "newest"):
         return sorted(results, key=lambda row: (row["created"], row["id"]), reverse=params["sort"] == "newest")

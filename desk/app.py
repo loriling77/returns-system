@@ -184,6 +184,8 @@ def create_app(path=None):
         return bool(db().execute("SELECT 1 FROM refund_journal WHERE case_id=? LIMIT 1",(cid,)).fetchone())
 
     def approve_cancellation(c, order, note="Cancellation approved before packing."):
+        if c["assigned_action"] == "Resolve without refund":
+            raise ValueError("Change the assigned action to Issue refund before approving this cancellation.")
         if order.get("packing") not in ("processing","unpacked"):
             raise ValueError("Check fulfilment before authorising cancellation. This order is already in packing or dispatch, or its state is unknown.")
         rt.approve(db(),c,order,g.staff_email,note)
@@ -227,6 +229,16 @@ def create_app(path=None):
                 if finding and not (task or assigned in worklist.WAREHOUSE_ACTIONS):
                     raise ValueError("Select a warehouse action to record a finding.")
                 changes=[]
+                replacement = c["replacement_sku"]
+                if c["reason"] == "exchange" and "replacement_sku" in f:
+                    selected = f["replacement_sku"].strip().upper() or None
+                    if selected != replacement:
+                        if refunded(cid):
+                            raise ValueError("The replacement is fixed once its refund is approved.")
+                        if selected and selected not in order.get("stock", {}):
+                            raise ValueError("Choose a replacement item from the catalogue.")
+                        changes.append(("Replacement SKU changed", f"{replacement or 'Unconfirmed'} to {selected or 'Unconfirmed'}"))
+                        replacement = c["replacement_sku"] = selected
                 if status!=c["status"]:
                     changes.append(("Status changed",f"{c['status']} → {status}"))
                 if assigned!=c["assigned_action"]:
@@ -239,18 +251,21 @@ def create_app(path=None):
                 if finding and (not task or finding!=task["finding"]):
                     db().execute("UPDATE warehouse_tasks SET resolved_at=?,finding=? WHERE case_id=?",(rt.now(),finding,cid))
                     changes.append(("Warehouse finding recorded",finding))
-                refund_requested = status == "Completed" and (status != c["status"] or assigned != c["assigned_action"] and assigned == "Issue refund")
-                if refund_requested and not refunded(cid) and (c["reason"]=="cancellation" or assigned=="Issue refund"):
+                refund_requested = status == "Completed" and assigned == "Issue refund"
+                if refund_requested and not refunded(cid):
                     if c["reason"]=="cancellation":
-                        approve_cancellation(c,order)
+                        approve_cancellation({**c,"assigned_action":assigned},order)
                     else:
                         rt.approve(db(),c,order,g.staff_email,"Refund authorised on completion.",exchange=c["reason"]=="exchange")
                         changes.append(("Refund approved","Invoice adjustment sent to Accounts."))
+                comment = f.get("comment", "").replace("\r\n", "\n").strip()
+                if comment:
+                    changes.append(("Staff comment", comment))
                 for event,note in changes:
                     rt.add_event(db(),cid,event,g.staff_email,note)
                 if changes:
-                    db().execute("UPDATE form_cases SET status=?,assigned_action=?,target_day=?,version=version+1 WHERE id=?",
-                                 (status,assigned,day,cid))
+                    db().execute("UPDATE form_cases SET status=?,assigned_action=?,target_day=?,replacement_sku=?,version=version+1 WHERE id=?",
+                                 (status,assigned,day,replacement,cid))
             flash("Changes saved." if changes else "No changes to save.")
         except ValueError as err:
             flash(str(err))
@@ -271,7 +286,7 @@ def create_app(path=None):
                     status=request.form.get("status","")
                     if status not in rt.STATUSES or status==c["status"]:
                         raise ValueError("Choose a different request status.")
-                    if status=="Completed" and c["reason"]=="cancellation" and not refunded(cid):
+                    if status=="Completed" and c["reason"]=="cancellation" and c["assigned_action"] in (None,"Issue refund") and not refunded(cid):
                         approve_cancellation(c,store.get_order(db(),c["order_ref"]))
                 elif kind=="cancel_refund" and c["reason"]=="cancellation" and not refunded(cid):
                     approve_cancellation(c,store.get_order(db(),c["order_ref"]))
@@ -324,7 +339,7 @@ def create_app(path=None):
     @app.get("/accounts")
     def accounts():
         outstanding=db().execute("""SELECT c.id,c.order_ref FROM form_cases c WHERE c.reason='cancellation'
-            AND c.status='Completed' AND NOT EXISTS
+            AND c.status='Completed' AND COALESCE(c.assigned_action,'Issue refund')='Issue refund' AND NOT EXISTS
             (SELECT 1 FROM refund_journal j WHERE j.case_id=c.id) ORDER BY c.created DESC""").fetchall()
         return render_template("accounts.html",page="accounts",items=worklist.select_rows(db(),request.args,accounts=True),query=request.args.get("q",""),outstanding=outstanding)
 

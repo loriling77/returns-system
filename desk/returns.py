@@ -41,7 +41,7 @@ def init(db):
     """)
     if "contact_email" not in {column["name"] for column in db.execute("PRAGMA table_info(form_cases)")}:
         db.execute("ALTER TABLE form_cases ADD COLUMN contact_email TEXT")
-    for field in ("assigned_action","target_day"):
+    for field in ("assigned_action","target_day","replacement_sku"):
         if field not in {column["name"] for column in db.execute("PRAGMA table_info(form_cases)")}:
             db.execute(f"ALTER TABLE form_cases ADD COLUMN {field} TEXT")
     for table in ("refund_journal","return_events"):
@@ -58,7 +58,7 @@ def add_event(db,cid,event,actor,note,public=False,photos=()):
                (cid,event,actor,note,now(),public,json.dumps(photos)))
 
 def case(db,cid):
-    row=db.execute("SELECT id,order_ref,sku,qty,reason,original,status,version,created,contact_email,assigned_action,target_day FROM form_cases WHERE id=?",(cid,)).fetchone()
+    row=db.execute("SELECT id,order_ref,sku,qty,reason,original,status,version,created,contact_email,assigned_action,target_day,replacement_sku FROM form_cases WHERE id=?",(cid,)).fetchone()
     if not row:
         raise ValueError("Request not found.")
     return dict(row)
@@ -75,6 +75,12 @@ def authorized_order(db,ref,code):
         raise ValueError("Check the order number and access code.")
     return order
 
+def validate_shortage(ordered, affected, received):
+    if not received.isdecimal() or len(received)>5 or int(received)>=ordered:
+        raise ValueError("Enter a received quantity below the quantity ordered.")
+    if affected > ordered - int(received):
+        raise ValueError("Quantity affected exceeds the number of missing units.")
+
 def submit(db,order,sku,qty,reason,details,photos,actor,token=None,*,contact_email):
     contact_email=contact_email.strip()
     if len(contact_email)>254 or not re.fullmatch(r"[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+",contact_email):
@@ -84,8 +90,8 @@ def submit(db,order,sku,qty,reason,details,photos,actor,token=None,*,contact_ema
         raise ValueError("Select a valid order item, quantity and return reason.")
     if not details.strip() and reason!="cancellation":
         raise ValueError("Complete the question for this return reason.")
-    if reason=="shortage" and (not details.isdecimal() or len(details)>5 or int(details)>=line["qty"]):
-        raise ValueError("Enter a received quantity below the quantity ordered.")
+    if reason=="shortage":
+        validate_shortage(line["qty"], qty, details)
     token=token or secrets.token_urlsafe(32)
     existing=locate(db,token)
     if existing:
@@ -113,6 +119,8 @@ def journal(db,cid,event,item,actor):
 
 def approve(db,c,order,actor,note,exchange=False):
     line=next(x for x in order["lines"] if x["sku"]==c["sku"])
+    if c["reason"]=="shortage":
+        validate_shortage(line["qty"], c["qty"], c["original"])
     used=sum(x["qty"] for x in register(db) if x["order_ref"]==order["ref"] and x["sku"]==line["sku"])
     if used+c["qty"]>line["qty"]:
         raise ValueError("This refund exceeds the remaining invoiced quantity.")
@@ -121,7 +129,7 @@ def approve(db,c,order,actor,note,exchange=False):
     net,vat=[line[k]*c["qty"] for k in ("net_pence","vat_pence")]
     replacement=""
     if exchange:
-        replacement=c["original"].strip().upper()
+        replacement=c.get("replacement_sku") or c["original"].strip().upper()
         replacement_line=order.get("stock",{}).get(replacement,{})
         if not all(isinstance(replacement_line.get(k),int) for k in ("net_pence","vat_pence")):
             raise ValueError("Verify the replacement code and its recorded price and VAT first.")

@@ -268,3 +268,89 @@ def test_accounts_searches_audit_and_filters_export(desk):
     assert rec["invoice_no"].encode() not in client.get("/accounts?invoice=absent").data
     assert rec["invoice_no"].encode() in client.get("/accounts/export.csv?q=unused+valve").data
     assert rec["invoice_no"].encode() not in client.get("/accounts/export.csv?sku=absent").data
+
+
+def save_request(client, db, cid, status, action, **fields):
+    return client.post(f"/case/{cid}/save", data=dict(
+        version=rt.case(db, cid)["version"], status=status,
+        assigned_action=action, target_day="2026-12-03", **fields))
+
+
+@pytest.mark.parametrize("ref", ["10482", "10485"])
+def test_close_cancellation_without_credit(desk, ref):
+    client, db = desk
+    cid = post_form(client, "cancellation", "", order_ref=ref, code="DEMO-"+ref).json["reference"]
+    save_request(client, db, cid, "Completed", "Resolve without refund")
+    assert rt.case(db, cid)["status"] == "Completed"
+    assert not any(r["case_id"] == cid for r in rt.register(db))
+    assert f'/accounts/approve/{cid}"'.encode() not in client.get("/accounts").data
+    act(client, db, cid, "refund", "Check previous decision")
+    assert not any(r["case_id"] == cid for r in rt.register(db))
+    if ref == "10485":
+        save_request(client, db, cid, "Completed", "Issue refund")
+        record, = [r for r in rt.register(db) if r["case_id"] == cid]
+        assert record["gross_pence"] == 1200
+
+
+def test_missing_units_limit_at_intake_and_approval(desk):
+    client, db = desk
+    assert post_form(client, "shortage", "1", qty="2").status_code == 400
+    cid = post_form(client, "shortage", "1").json["reference"]
+    with db:
+        db.execute("UPDATE form_cases SET qty=2 WHERE id=?", (cid,))
+    save_request(client, db, cid, "Completed", "Issue refund")
+    assert rt.case(db, cid)["status"] == "Needs review"
+    assert not any(r["case_id"] == cid for r in rt.register(db))
+
+
+def test_valid_partial_shortage_refund(desk):
+    client, db = desk
+    cid = post_form(client, "shortage", "1").json["reference"]
+    save_request(client, db, cid, "Completed", "Issue refund")
+    record, = [r for r in rt.register(db) if r["case_id"] == cid]
+    assert (record["qty"], record["gross_pence"]) == (1, 1200)
+
+
+def test_confirm_exchange_sku_before_refund(desk):
+    client, db = desk
+    original = "Chrome B208 please"
+    cid = post_form(client, "exchange", original).json["reference"]
+    assert b'name="replacement_sku"' in client.get(f"/case/{cid}").data
+    save_request(client, db, cid, "Progressing", "Arrange exchange", replacement_sku="B208")
+    assert rt.case(db, cid)["replacement_sku"] == "B208"
+    assert any("B208" in e["note"] and e["actor"].startswith("reviewer@") for e in rt.events(db, cid))
+    save_request(client, db, cid, "Completed", "Issue refund")
+    record, = [r for r in rt.register(db) if r["case_id"] == cid]
+    assert (record["replacement_sku"], record["gross_pence"]) == ("B208", 300)
+    assert rt.case(db, cid)["original"] == original
+
+
+def test_queue_explains_hidden_matches_and_finds_single_digit(desk):
+    client, db = desk
+    with db:
+        rt.add_event(db,9,"Warehouse check requested","Staff","Verify order 10490, item A104.")
+    item = client.get("/staff?q=item").get_data(as_text=True)
+    assert "Verify order 10490, item A104." in item
+    assert "Warehouse check requested" in item
+    digit = client.get("/staff?q=5").get_data(as_text=True)
+    for cid in (4, 5):
+        assert f'href="/case/{cid}"' in digit
+    assert 'href="/case/9"' not in digit
+    assert 'href="/case/5"' not in client.get("/staff?q=5&status=Completed").get_data(as_text=True)
+
+
+def test_staff_comment_saved_once_and_searchable(desk):
+    client, db = desk
+    cid = post_form(client).json["reference"]
+    page = client.get(f"/case/{cid}").get_data(as_text=True)
+    assert page.index('name="target_day"') < page.index('name="comment"')
+    version = rt.case(db, cid)["version"]
+    fields = dict(version=version, status="Progressing", assigned_action="Contact customer",
+                  target_day="2026-12-03", comment="Parcel checked.\r\nAwaiting callback.")
+    for _ in range(2):
+        client.post(f"/case/{cid}/save", data=fields)
+    event, = [e for e in rt.events(db, cid) if e["event"] == "Staff comment"]
+    assert (event["note"],event["public"],event["actor"]) == (fields["comment"].replace("\r\n","\n"),0,"reviewer@bathroomspareparts.co.uk")
+    assert "Awaiting callback." in client.get("/staff?q=callback").get_data(as_text=True)
+    assert event["note"] in client.get(f"/case/{cid}").get_data(as_text=True)
+    assert not any(e["note"] == event["note"] for e in rt.events(db, cid, public=True))

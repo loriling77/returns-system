@@ -19,8 +19,15 @@
       <label>Assigned action <span aria-hidden="true">*</span><select name="assigned_action" required>{% for name in assignments %}<option {{'selected' if name==c.assigned_action}}>{{name}}</option>{% endfor %}</select></label>
       <label>Due date <span aria-hidden="true">*</span><input type="date" name="target_day" value="{{c.due_date}}" required></label>
     </div>
+    <label>Staff comment <small>(optional)</small><textarea name="comment" rows="4"></textarea></label>
+    {% if c.reason == 'exchange' and not has_refund %}
+    <label>Replacement SKU<select name="replacement_sku">
+      <option value="">Select a replacement</option>
+      {% for sku in order.stock %}<option value="{{sku}}" {{'selected' if sku==(c.replacement_sku or c.original|trim|upper)}}>{{sku}}</option>{% endfor %}
+    </select></label>
+    {% endif %}
     <label id="finding-label">Warehouse finding <small>(optional)</small><textarea name="finding" rows="2">{{warehouse_task.finding or '' if warehouse_task else ''}}</textarea></label>
-    <p id="refund-hint" {% if c.reason!='cancellation' and c.assigned_action!='Issue refund' or has_refund %}hidden{% endif %}>Saving as Completed authorises the refund for {{c.qty}} × {{c.sku}} and records it in Accounts.</p>
+    <p id="refund-hint" {% if c.assigned_action!='Issue refund' or has_refund %}hidden{% endif %}>Saving as Completed authorises the refund for {{c.qty}} × {{c.sku}} and records it in Accounts.</p>
     {% if has_refund %}<a href="{{url_for('financial',cid=c.id)}}">View refund in Accounts</a>{% endif %}
   </form>
 </section>
@@ -42,7 +49,7 @@ const editor=document.getElementById('case-editor');
 function syncFields(){
   const isWarehouse=editor.elements.assigned_action.value.startsWith('Warehouse:');
   document.getElementById('finding-label').hidden=!isWarehouse && !{{(warehouse_task is not none)|tojson}};
-  document.getElementById('refund-hint').hidden={{has_refund|tojson}} || !({{(c.reason=='cancellation')|tojson}} || editor.elements.assigned_action.value==='Issue refund');
+  document.getElementById('refund-hint').hidden={{has_refund|tojson}} || editor.elements.assigned_action.value!=='Issue refund';
 }
 editor.addEventListener('change',syncFields);
 syncFields();
