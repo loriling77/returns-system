@@ -13,7 +13,7 @@ from urllib.parse import quote
 from flask import Flask, Response, abort, flash, g, redirect, render_template, request, session, url_for
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 
-from . import demo, returns as rt, staff, store, worklist
+from . import demo, overview, returns as rt, staff, store, worklist
 from .extract import extract
 
 
@@ -80,6 +80,12 @@ def create_app(path=None):
         return g.db
 
     staff.register(app,db)
+
+    @app.cli.command("seed-return-history")
+    def seed_return_history():
+        """Add historical demo submissions across the overview's twelve weeks."""
+        count = demo.seed_return_history(db(), datetime.now(overview.UK))
+        print(f"Added {count} historical demo requests.")
 
     @app.teardown_appcontext
     def close(_):
@@ -168,8 +174,24 @@ def create_app(path=None):
 
     @app.get("/staff")
     def queue():
-        return render_template("queue.html",page="queue",items=worklist.select_rows(db(),request.args),
+        scope = {}
+        ids = None
+        if request.args.get("product") or request.args.get("customer"):
+            scope = {k: request.args[k] for k in ("product","customer","from_day","to_day","cancellations") if k in request.args}
+            try:
+                ids = overview.matching_ids(db(), scope)
+            except (ValueError, OverflowError):
+                abort(400)
+        return render_template("queue.html",page="queue",items=worklist.select_rows(db(),request.args,case_ids=ids),scope=scope,
                                query=request.args.get("q",""))
+
+    @app.get("/staff/overview")
+    def returns_overview():
+        try:
+            data = overview.report(db(), request.args, datetime.now(overview.UK).date())
+        except ValueError:
+            abort(400)
+        return render_template("overview.html", page="overview", **data)
 
     @app.get("/staff/catalogue/<sku>")
     def catalogue_item(sku):

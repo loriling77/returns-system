@@ -12,7 +12,7 @@
     <div class="header-inner">
       <a class="brand" href="{{ '/' if public else '/staff' }}" aria-label="BathroomSpareParts Returns Portal home"><span class="brand-name">BathroomSpareParts</span><span class="brand-divider" aria-hidden="true"></span><span class="brand-service">Returns Portal</span></a>
       {% if not public %}
-      <nav class="primary-nav" aria-label="Staff navigation"><a class="{{ 'on' if page == 'queue' else '' }}" {% if page == 'queue' %}aria-current="page"{% endif %} href="/staff">Review queue</a><a class="{{ 'on' if page == 'accounts' else '' }}" {% if page == 'accounts' %}aria-current="page"{% endif %} href="/accounts">Accounts</a></nav>
+      <nav class="primary-nav" aria-label="Staff navigation"><a class="{{ 'on' if page == 'queue' else '' }}" {% if page == 'queue' %}aria-current="page"{% endif %} href="/staff">Review queue</a><a class="{{ 'on' if page == 'overview' else '' }}" {% if page == 'overview' %}aria-current="page"{% endif %} href="{{ url_for('returns_overview') }}">Returns overview</a><a class="{{ 'on' if page == 'accounts' else '' }}" {% if page == 'accounts' %}aria-current="page"{% endif %} href="/accounts">Accounts</a></nav>
       <div class="staff-session"><span class="staff-email">{{ g.staff_email }}</span><form method="post" action="/staff/logout"><button class="header-button" type="submit">Log out</button></form></div>
       {% elif request.endpoint != 'login' %}<a class="staff-link" href="{{ '/staff' if g.staff_email else '/staff/login' }}">{{ 'Staff desk' if g.staff_email else 'Staff login' }}</a>{% endif %}
     </div>

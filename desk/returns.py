@@ -53,9 +53,9 @@ def init(db):
         db.execute("UPDATE form_cases SET status=? WHERE status=?", (new,old))
     db.commit()
 
-def add_event(db,cid,event,actor,note,public=False,photos=()):
+def add_event(db,cid,event,actor,note,public=False,photos=(),*,created=None):
     db.execute("INSERT INTO return_events(case_id,event,actor,note,created,public,attachments) VALUES(?,?,?,?,?,?,?)",
-               (cid,event,actor,note,now(),public,json.dumps(photos)))
+               (cid,event,actor,note,created or now(),public,json.dumps(photos)))
 
 def case(db,cid):
     row=db.execute("SELECT id,order_ref,sku,qty,reason,original,status,version,created,contact_email,assigned_action,target_day,replacement_sku FROM form_cases WHERE id=?",(cid,)).fetchone()
@@ -81,7 +81,7 @@ def validate_shortage(ordered, affected, received):
     if affected > ordered - int(received):
         raise ValueError("Quantity affected exceeds the number of missing units.")
 
-def submit(db,order,sku,qty,reason,details,photos,actor,token=None,*,contact_email):
+def submit(db,order,sku,qty,reason,details,photos,actor,token=None,*,contact_email,created=None):
     contact_email=contact_email.strip()
     if len(contact_email)>254 or not re.fullmatch(r"[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+",contact_email):
         raise ValueError("Enter a valid contact email address.")
@@ -96,9 +96,10 @@ def submit(db,order,sku,qty,reason,details,photos,actor,token=None,*,contact_ema
     existing=locate(db,token)
     if existing:
         return existing,token
+    created = created or now()
     cid=db.execute("INSERT INTO form_cases(token_hash,order_ref,sku,qty,reason,original,status,version,created,contact_email) VALUES(?,?,?,?,?,?,'Needs review',1,?,?)",
-        (hashlib.sha256(token.encode()).hexdigest(),order["ref"],sku,qty,reason,details,now(),contact_email)).lastrowid
-    add_event(db,cid,"Submitted",actor,details or "Cancellation requested.",True,photos)
+        (hashlib.sha256(token.encode()).hexdigest(),order["ref"],sku,qty,reason,details,created,contact_email)).lastrowid
+    add_event(db,cid,"Submitted",actor,details or "Cancellation requested.",True,photos,created=created)
     return cid,token
 
 def locate(db,token):

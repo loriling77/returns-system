@@ -15,6 +15,8 @@ Use DM Sans where installed, with Segoe UI and Arial fallbacks. Keep the layout 
 
 ## Operational screens
 
+- Returns overview puts reported damage by product and requests by customer above a weekly stacked bar chart. Both rankings use horizontal bars and share the date filter. Expanded rankings retain the same scale. Week selection and queue links work with a keyboard and with JavaScript disabled.
+
 - The review queue opens with Needs review first. Within each priority group, the oldest submitted request appears first. Each row starts with Open and the reference. The assigned action is plain text. Item codes link to representative retailer products.
 - Keep a single global search above the table. Place categorical filter and submission-order callouts directly in column headings. Keep the order number beside its request ID and reserve space for the reason. Keep the search label available to assistive technology and preserve keyboard focus during live updates. Use a named, keyboard-scrollable table region on small screens.
 - The request page puts status, assigned action, due date and warehouse finding in one form. Save stays at the upper right. Customer evidence and a chronological record of staff actions follow the editor. Customer contact is directly accessible.

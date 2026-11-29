@@ -1,0 +1,63 @@
+{% extends 'base.html' %}
+{% block title %}Returns overview{% endblock %}
+{% block content %}
+<div class="overview-heading">
+  <div><h1>Returns overview</h1><p>{{ start.strftime('%d %b %Y') }} – {{ end.strftime('%d %b %Y') }}</p></div>
+  <form class="overview-controls" method="get" onchange="if (event.target.name === 'weeks') this.elements.namedItem('week')?.remove(); this.requestSubmit()">
+    <label>Period<select name="weeks">{% for n in (4,8,12) %}<option value="{{ n }}" {% if weeks == n %}selected{% endif %}>Last {{ n }} weeks</option>{% endfor %}</select></label>
+    <label>Requests<select name="cancellations"><option value="0">Exclude cancellations</option><option value="1" {% if cancellations %}selected{% endif %}>Include cancellations</option></select></label>
+    <input type="hidden" name="rank" value="{{ rank }}">
+    {% if selected %}<input type="hidden" name="week" value="{{ selected }}">{% endif %}
+    <noscript><button type="submit">Update filters</button></noscript>
+  </form>
+</div>
+{% set scope = dict(from_day=start,to_day=end,cancellations=cancellations) %}
+{% macro bars(rows, is_product, metric, maximum) %}
+<ol class="ranking-bars">
+  {% for row in rows %}
+  {% set value = row[metric] %}
+  {% set damage = value if is_product else row.damage %}
+  {% set summary = '%d requests / %d orders / %d units'|format(row.reports, row.orders|length, row.units) %}
+  {% if not is_product %}{% set summary = summary ~ ' / ' ~ damage ~ ' damage reports' %}{% endif %}
+  <li><a class="ranking-link" href="{{ url_for('queue', product=row.key, **scope) if is_product else url_for('queue', customer=row.key, **scope) }}" title="{{ summary }}">
+    <span class="ranking-label">{{ row.name or row.key if is_product else row.key }}{% if is_product and row.name %} <small>{{ row.key }}</small>{% endif %}</span>
+    <strong>{{ value }}</strong>
+    <span class="ranking-track" aria-hidden="true"><i class="damage-bar" style="width:{{ 100*damage/maximum }}%"></i><i class="other-bar" style="width:{{ 100*(value-damage)/maximum }}%"></i></span>
+    <span class="sr-only">{{ metric if is_product else 'requests' }}. {{ summary }}</span>
+  </a></li>
+  {% endfor %}
+</ol>
+{% endmacro %}
+<div class="overview-rankings">
+{% for is_product, rows, heading in [(true,products,'Products reported damaged'),(false,customers,'Customers requesting returns')] %}
+<section>
+  <h2>{{ heading }}</h2>
+  {% if is_product %}
+  <nav class="metric-toggle" aria-label="Product ranking measure">{% for metric in ('reports','units') %}
+    <a href="{{ url_for('returns_overview',weeks=weeks,week=selected,rank=metric,cancellations=cancellations) }}" {% if metric == rank %}aria-current="true"{% endif %}>{{ metric|capitalize }}</a>
+  {% endfor %}</nav>
+  {% else %}<p class="trend-legend"><span>Damage reports</span><span>Other requests</span></p>{% endif %}
+  {% if rows %}
+    {% set metric = rank if is_product else 'reports' %}
+    {{ bars(rows[:5], is_product, metric, rows[0][metric]) }}
+    {% if rows|length > 5 %}<details><summary>View all {{ rows|length }} {{ 'products' if is_product else 'customers' }}</summary>
+      {{ bars(rows[5:], is_product, metric, rows[0][metric]) }}
+    </details>{% endif %}
+  {% else %}<p>{{ 'No damage reports' if is_product else 'No customer requests' }} in this period.</p>{% endif %}
+</section>{% endfor %}
+</div>
+<section>
+  <div class="overview-heading"><h2>Weekly return requests</h2>
+    {% if selected %}<a href="{{ url_for('returns_overview',weeks=weeks,rank=rank,cancellations=cancellations) }}">Show all {{ weeks }} weeks</a>{% endif %}
+  </div>
+  <p class="trend-legend"><span>Damage reports</span><span>Other requests</span></p>
+  <div class="trend-scroll"><div class="trend-bars">
+    {% for day, bucket in trend.items() %}
+    {% set description = 'Week of %s · %s requests, %s damage reports'|format(day.strftime('%d %b %Y'),bucket.total,bucket.damage) %}
+    <a class="trend-week" href="{{ url_for('returns_overview',weeks=weeks,week=day,rank=rank,cancellations=cancellations) }}" {% if selected == day %}aria-current="true"{% endif %} aria-label="{{ description }}" title="{{ description }}">
+      <div class="trend-plot"><b>{{ bucket.total }}</b><i class="other-bar" style="height:{{ 100*(bucket.total-bucket.damage)/peak }}%"></i><i class="damage-bar" style="height:{{ 100*bucket.damage/peak }}%"></i></div>
+      <time datetime="{{ day }}">{{ day.strftime('%d %b') }}</time>{% if loop.last %}<small class="week-note">Week to date</small>{% endif %}
+    </a>{% endfor %}
+  </div></div>
+</section>
+{% endblock %}

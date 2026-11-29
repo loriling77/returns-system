@@ -68,6 +68,11 @@ def init(db):
         """)
 
 
+def order_values(order):
+    return (order["ref"], order["email"], order.get("delivered_at"),
+            order.get("packing"), order.get("updated_at"), _json(order.get("lines", [])), _json(order))
+
+
 def put_order(db, order):
     with _transaction(db):
         db.execute("""INSERT INTO orders(ref,email,delivered_at,packing,updated_at,lines,data)
@@ -75,8 +80,7 @@ def put_order(db, order):
             email=excluded.email, delivered_at=excluded.delivered_at,
             packing=excluded.packing, updated_at=excluded.updated_at, lines=excluded.lines,
             data=excluded.data""",
-            (order["ref"], order["email"], order.get("delivered_at"),
-             order.get("packing"), order.get("updated_at"), _json(order.get("lines", [])), _json(order)))
+            order_values(order))
 
 
 def get_order(db, ref):

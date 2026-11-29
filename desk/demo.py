@@ -1,9 +1,11 @@
 """Fictitious messages and order records for the interview walkthrough."""
 import base64
+from datetime import datetime, time, timedelta, timezone
+from random import Random
 from pathlib import Path
 
 from .extract import extract
-from . import store
+from . import overview, returns, store
 
 FIXTURE_DIR = Path(__file__).resolve().parent.parent / "demo" / "images"
 SCENARIOS = [
@@ -62,6 +64,56 @@ def damage_reply():
     msg.update(id="10483-2",body="Here is the photo of the crack.",received_at="2026-11-27T13:00:00Z",attachments=[attachment("damage.png","damage-10483")])
     msg["saved"]=dict(observations=[dict(field="damage_photo",value=True,source_id="damage-10483",source_type="attachment")],issues=[])
     return msg
+
+
+def seed_return_history(db, as_of):
+    """Insert repeatable fictitious orders and their requests as one batch."""
+    reasons = {
+        "damage": "The part arrived cracked in its packaging.",
+        "standard": "The unused part is no longer needed.",
+        "wrong": "The parcel contains a different part from the invoice.",
+        "fault": "The part sticks after installation.",
+        "cancellation": "Please cancel before dispatch.",
+    }
+    first = overview.monday(as_of.astimezone(overview.UK).date()) - 11 * overview.WEEK
+    added = 0
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        for week in range(12):
+            monday = first + week * overview.WEEK
+            rng = Random(monday.toordinal())
+            count = rng.randint(7, 19)
+            for index in range(count):
+                day = monday + timedelta(days=index * 7 // count)
+                # Include the opening of each week, even on a Monday morning.
+                hour = 0 if index == 0 else rng.randrange(8, 18)
+                submitted = datetime.combine(day, time(hour), overview.UK)
+                if submitted > as_of:
+                    continue
+                ref = f"DEMO-H-{monday:%Y%m%d}-{index+1:02d}"
+                reason = rng.choices(list(reasons), weights=(6,3,2,2,2))[0]
+                if index == 0:
+                    reason = "damage"
+                name = rng.choices([row[2] for row in SCENARIOS], weights=(5,4,3,2,2,1,1,1,1))[0]
+                email = name.lower().replace(" ", ".") + "@example.test"
+                sku, product = rng.choice([("A104","Ceramic valve insert"), ("A104","Ceramic valve insert"),
+                                           ("B208","Flow-stop mixer cartridge")])
+                qty = rng.randint(1, 3)
+                stamp = submitted.astimezone(timezone.utc).isoformat(timespec="seconds")
+                invoice_day = day - timedelta(days=4)
+                line = dict(sku=sku, name=product, qty=qty, price=12.0, net_pence=1000, vat_pence=200)
+                order = dict(ref=ref, name=name, email=email, lines=[line], access_code="DEMO-"+ref,
+                             currency="GBP", invoice_no="INV-"+ref, invoice_date=invoice_day.isoformat(),
+                             packing="processing" if reason=="cancellation" else "dispatched",
+                             delivered_at=None if reason=="cancellation" else (submitted-timedelta(days=1)).isoformat(),
+                             updated_at=stamp, stock={})
+                inserted = db.execute("""INSERT INTO orders(ref,email,delivered_at,packing,updated_at,lines,data)
+                    VALUES(?,?,?,?,?,?,?) ON CONFLICT(ref) DO NOTHING""", store.order_values(order))
+                if inserted.rowcount:
+                    returns.submit(db, order, sku, qty, reason, reasons[reason], [], "Customer · demo",
+                                   contact_email=email, created=stamp)
+                    added += 1
+    return added
 
 def seed(db):
     if store.cases(db):

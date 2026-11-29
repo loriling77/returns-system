@@ -90,7 +90,7 @@ def queue_match(db, item, order, reason, task, journal, amounts, terms, stamp):
     return excerpts
 
 
-def select_rows(db, params, *, accounts=False):
+def select_rows(db, params, *, accounts=False, case_ids=None):
     financial = {r["case_id"]:r for r in rt.register(db)}
     journals = {}
     for r in db.execute("SELECT case_id,event,record,actor,created FROM refund_journal ORDER BY id"):
@@ -102,6 +102,8 @@ def select_rows(db, params, *, accounts=False):
     terms = params.get("q","").casefold().split()
     for row in rows:
         cid = row["id"]
+        if case_ids is not None and cid not in case_ids:
+            continue
         adjustment = financial.get(cid)
         if accounts and not adjustment:
             continue

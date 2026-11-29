@@ -2,10 +2,14 @@ import csv
 import io
 import json
 import sqlite3
+from html import unescape
+from datetime import date, datetime
+import re
 
 import pytest
 from desk.app import create_app
 from desk import store, returns as rt
+from desk import demo, overview
 
 @pytest.fixture
 def desk(tmp_path):
@@ -42,6 +46,64 @@ def test_old_mail_routes_removed_and_staff_local(desk):
     assert b"/counter" not in client.get("/staff").data
     assert b"Accounts" in client.get("/staff").data
     assert client.get("/accounts",environ_base={"REMOTE_ADDR":"192.0.2.10"}).status_code==403
+
+
+def test_overview_rankings_open_exact_cases(desk):
+    client, db = desk
+    with db:
+        db.execute("UPDATE form_cases SET created='2000-01-01T12:00:00+00:00'")
+    for reason, email in [('damage','buyer@example.test'), ('wrong','BUYER@example.test'),
+                          ('cancellation','buyer@example.test'), ('wrong','other@example.test')]:
+        assert post_form(client, reason, contact_email=email).status_code == 200
+    page = client.get('/staff/overview')
+    assert page.status_code == 200
+    html = page.get_data(as_text=True)
+    for label, count in [('A104', 1), ('buyer@example.test', 2)]:
+        link = next(unescape(href) for href in re.findall(r'href="([^"]+)"', html)
+                    if href.startswith('/staff?') and label in href)
+        assert f'{count} requests' in client.get(link).get_data(as_text=True)
+    assert html.count('class="trend-week') == 12
+    assert client.get('/staff/overview', environ_base={'REMOTE_ADDR':'192.0.2.10'}).status_code == 403
+
+
+def test_overview_week_boundary_units_and_legacy_contacts(desk):
+    _, db = desk
+    today = date(2026, 7, 7)
+    with db:
+        db.execute("UPDATE form_cases SET created='2000-01-01T12:00:00+00:00'")
+        for i, (stamp, sku, qty, reason) in enumerate([
+                ('2026-07-05T22:59:59+00:00', 'A104', 1, 'damage'),
+                ('2026-07-05T23:00:00+00:00', 'A104', 1, 'damage'),
+                ('2026-07-06T12:00:00+00:00', 'B208', 8, 'damage'),
+                ('2026-07-07T12:00:00+00:00', 'B208', 2, 'cancellation')]):
+            db.execute("""INSERT INTO form_cases
+                (token_hash,order_ref,sku,qty,reason,original,status,version,created)
+                VALUES (?, '10482', ?, ?, ?, '', 'Completed', 1, ?)""",
+                (f'overview-{i}', sku, qty, reason, stamp))
+    full = overview.report(db, {}, today)
+    assert [p['key'] for p in full['products']] == ['A104','B208']
+    customer, = full['customers']
+    assert (customer['reports'], customer['units'], customer['orders']) == (3, 10, {'10482'})
+    selected = overview.report(db, dict(week='2026-07-06', rank='units', cancellations='1'), today)
+    assert selected['trend'][date(2026, 7, 6)] == dict(total=3, damage=2)
+    assert selected['trend'][date(2026, 6, 29)] == dict(total=1, damage=1)
+    assert [(p['key'], p['units']) for p in selected['products']] == [('B208',8), ('A104',1)]
+    assert selected['customers'][0]['reports'] == 3
+
+
+def test_history_seed_covers_all_weeks_and_can_be_repeated(desk):
+    _, db = desk
+    as_of = datetime(2026, 11, 29, 20, tzinfo=overview.UK)
+    added = demo.seed_return_history(db, as_of)
+    assert added > 80
+    assert demo.seed_return_history(db, as_of) == 0
+    rows = db.execute("""SELECT c.created, e.created AS event_stamp FROM form_cases c
+        JOIN return_events e ON c.id=e.case_id WHERE c.order_ref LIKE 'DEMO-H-%'""").fetchall()
+    assert len(rows) == added
+    assert all(row['created'] == row['event_stamp'] for row in rows)
+    weekly = overview.report(db, {}, as_of.date())['trend'].values()
+    assert all(week['damage'] and week['total'] for week in weekly)
+    assert len({week['total'] for week in weekly}) > 1
 
 def test_customer_tracking_and_internal_visibility(desk):
     client,db=desk

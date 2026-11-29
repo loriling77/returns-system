@@ -2,6 +2,8 @@
 {% block content %}
 <div class="desk-page-heading"><h1>Review queue</h1></div>
 <form id="queue-filters" class="table-filters" data-live-table method="get" action="{{ url_for('queue') }}">
+  {% if scope %}<p>{{ 'Damage reports for ' ~ scope.product if scope.product else 'Return requests from ' ~ scope.customer }} · {{ scope.from_day }} – {{ scope.to_day }}</p>
+  {% for key, value in scope.items() %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}{% endif %}
   <div class="table-toolbar">
     <input type="search" name="q" value="{{ query }}" placeholder="Search" aria-label="Search requests" autocomplete="off">
     <noscript><button type="submit">Search</button></noscript>

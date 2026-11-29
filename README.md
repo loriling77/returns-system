@@ -26,6 +26,10 @@ The shop can link to `/request` and prefill the order number with `?order=10482`
 
 ## Implementation and verification
 
+Run `python -m flask --app desk.app seed-return-history` to add fictitious orders and submissions across the current twelve UK calendar weeks. Repeating the command fills newly elapsed dates and skips existing demo orders.
+
+Open **Returns overview** in the staff navigation to rank damaged products by reports or units and customers by request count. Select a chart week to filter both rankings, then open a product or email to review its matching requests. Weeks start on Monday in UK time and include the current week to date. Use the period and cancellation controls above the charts to adjust the scope.
+
 Flask serves accessible HTML forms and a SQLite database. JavaScript adds live table filtering and the submission dialog. Request assignments, invoice calculations and refund limits use deterministic rules. An optional staff evidence-extraction endpoint uses `OPENAI_API_KEY` and optionally `OPENAI_MODEL`. Invoking it sends selected customer evidence to the provider. The normal staff review screen works without an AI key.
 
 Run `.\.venv\Scripts\python -m pytest -q`. Tests cover intake, authorisation, status transitions, concurrent edits, search, financial journalling and CSV export. Update this walkthrough and [DESIGN.md](DESIGN.md) when changing the workflow, visual system or demo deadlines.

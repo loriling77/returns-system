@@ -77,3 +77,34 @@ dialog { max-height: 88dvh; overflow: auto; }
   .case-indicators { gap: 6px; }
   .footer-inner { align-items: flex-start; flex-direction: column; }
 }
+
+.overview-heading, .overview-controls { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; margin-bottom:12px; }
+.overview-heading p { color:var(--muted); }
+.overview-controls { align-items:end; justify-content:start; }
+.overview-controls label { margin:0; }
+.overview-rankings { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; }
+.ranking-bars { list-style:none; margin:0; padding:0; }
+.ranking-link { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:5px 12px; align-items:baseline; padding:8px 0; text-decoration:none; }
+.ranking-label { overflow-wrap:anywhere; }
+.ranking-label small { margin-left:.3em; }
+.ranking-link:hover .ranking-label { text-decoration:underline; }
+.ranking-link strong { font-variant-numeric:tabular-nums; color:var(--deep); }
+.ranking-track { grid-column:1/-1; display:flex; height:12px; border-radius:3px; overflow:hidden; background:#eef3f8; }
+.metric-toggle { display:inline-flex; margin-bottom:.5rem; border:1px solid var(--line); border-radius:5px; overflow:hidden; }
+.metric-toggle a { padding:5px 12px; text-decoration:none; font-size:14px; }
+.metric-toggle a:focus-visible { outline-offset:-3px; }
+.metric-toggle a[aria-current] { background:var(--navy); color:white; }
+.week-note { display:block; font-size:11px; }
+.trend-legend { display:flex; gap:18px; font-size:14px; }
+.trend-legend span::before { content:""; display:inline-block; width:.8em; height:.8em; margin-right:.4em; background:var(--navy); }
+.trend-legend span + span::before, .other-bar { background:var(--cyan); }
+.damage-bar { background:var(--navy); }
+.trend-scroll { overflow-x:auto; padding:5px; }
+.trend-bars { display:flex; gap:4px; }
+.trend-week { flex:1 0 45px; padding:5px 0; text-align:center; border-radius:4px; text-decoration:none; }
+.trend-week:hover, .trend-week[aria-current] { background:#eaf1f8; }
+.trend-plot { height:150px; padding-top:22px; display:flex; flex-direction:column; justify-content:end; align-items:center; border-bottom:1px solid var(--line); }
+.trend-plot > * { flex-shrink:0; }
+.trend-plot i { width:55%; max-width:46px; }
+.trend-week time { font-size:12px; white-space:nowrap; }
+@media (max-width:850px) { .overview-rankings { grid-template-columns:minmax(0,1fr); gap:0; } }
