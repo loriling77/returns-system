@@ -13,7 +13,7 @@ from urllib.parse import quote
 from flask import Flask, Response, abort, flash, g, redirect, render_template, request, session, url_for
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 
-from . import demo, overview, returns as rt, staff, store, worklist
+from . import demo, overview, returns as rt, staff, store, summary, worklist
 from .extract import extract
 
 
@@ -226,9 +226,33 @@ def create_app(path=None):
         c=current(cid)
         order=store.get_order(db(),c["order_ref"])
         task=warehouse_task(cid)
-        return render_template("case.html",page="queue",c=worklist.enrich(c,order,task),order=order,
-            assignments=worklist.options(c["reason"]),has_refund=refunded(cid),warehouse_task=task,
-            history=rt.events(db(),cid))
+        case = worklist.enrich(c, order, task)
+        history = rt.events(db(), cid)
+        record = summary.evidence(case, history)
+        return render_template("case.html", page="queue", c=case, order=order,
+            assignments=worklist.options(c["reason"]), has_refund=refunded(cid), warehouse_task=task,
+            history=history, brief=summary.local_summary(case, record), live_summary=bool(os.getenv("OPENAI_API_KEY")))
+
+    @app.post("/case/<int:cid>/summary")
+    def case_summary(cid):
+        c = current(cid)
+        if not os.getenv("OPENAI_API_KEY"):
+            abort(503)
+        case = worklist.enrich(c, store.get_order(db(), c["order_ref"]), warehouse_task(cid))
+        record = summary.evidence(case, rt.events(db(), cid))
+        fingerprint = hashlib.sha256(json.dumps(record, sort_keys=True).encode()).hexdigest()
+        cached = db().execute("SELECT result FROM return_summaries WHERE case_id=? AND fingerprint=?",
+                              (cid, fingerprint)).fetchone()
+        if cached:
+            return json.loads(cached["result"])
+        try:
+            result = summary.ai_summary(record)
+        except (OSError, ValueError, KeyError, IndexError, TypeError):
+            abort(503)
+        with db():
+            db().execute("INSERT OR REPLACE INTO return_summaries VALUES (?,?,?)",
+                         (cid, fingerprint, json.dumps(result)))
+        return result
 
     @app.post("/case/<int:cid>/save")
     def save_case(cid):

@@ -120,18 +120,28 @@ def extract(message: dict, mode: str) -> dict:
     if not api_key:
         return {"observations": [], "issues": ["OpenAI API key is missing; live extraction was not run."], "mode": "live"}
     request_body, attachment_issues = _live_payload(message)
+    try:
+        payload = _send_request(request_body, api_key)
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError, KeyError, IndexError, TypeError) as error:
+        return {"observations": [], "issues": attachment_issues + [f"Live extraction failed: {type(error).__name__}."], "mode": "live"}
+    result = _validated(payload, message, "live")
+    result["issues"] = attachment_issues + result["issues"]
+    return result
+
+
+def _send_request(request_body, api_key):
     request = urllib.request.Request(
         os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/") + "/chat/completions",
         data=json.dumps(request_body).encode("utf-8"),
         headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
         method="POST",
     )
-    try:
-        with urllib.request.urlopen(request, timeout=45) as response:
-            response_data = json.load(response)
-        payload = json.loads(response_data["choices"][0]["message"]["content"])
-    except (urllib.error.URLError, TimeoutError, OSError, ValueError, KeyError, IndexError, TypeError) as error:
-        return {"observations": [], "issues": attachment_issues + [f"Live extraction failed: {type(error).__name__}."], "mode": "live"}
-    result = _validated(payload, message, "live")
-    result["issues"] = attachment_issues + result["issues"]
-    return result
+    with urllib.request.urlopen(request, timeout=45) as response:
+        response_data = json.load(response)
+    return json.loads(response_data["choices"][0]["message"]["content"])
+
+
+def request_json(messages):
+    return _send_request({"model": os.getenv("OPENAI_MODEL", "gpt-4o-mini"), "temperature": 0,
+                          "response_format": {"type": "json_object"}, "messages": messages},
+                         os.environ["OPENAI_API_KEY"])

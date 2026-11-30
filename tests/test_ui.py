@@ -416,3 +416,31 @@ def test_staff_comment_saved_once_and_searchable(desk):
     assert "Awaiting callback." in client.get("/staff?q=callback").get_data(as_text=True)
     assert event["note"] in client.get(f"/case/{cid}").get_data(as_text=True)
     assert not any(e["note"] == event["note"] for e in rt.events(db, cid, public=True))
+
+
+def test_staff_return_summary(desk, monkeypatch):
+    client, db = desk
+    cid = post_form(client, "damage", "Ceramic insert cracked on arrival").json["reference"]
+    url = f"/case/{cid}"
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    page = client.get(url).get_data(as_text=True)
+    panel = page.split('id="return-summary"', 1)[1].split("</section>", 1)[0]
+    assert page.index("AI-assisted summary") < page.index("Request handling")
+    assert "Ceramic insert cracked" in panel and "photo showing the damage" in panel
+    assert client.post(url + "/summary").status_code == 503
+
+    monkeypatch.setenv("OPENAI_API_KEY", "test")
+    calls = []
+    def generate(messages):
+        calls.append(json.loads(messages[-1]["content"]))
+        return {"issue": "The customer reports a cracked insert.", "follow_up": ["Ask for a damage photo."]}
+    monkeypatch.setattr("desk.summary.request_json", generate)
+    assert client.post(url + "/summary").json["follow_up"] == ["Ask for a damage photo."]
+    assert client.post(url + "/summary").status_code == 200 and len(calls) == 1
+    with db:
+        rt.add_event(db, cid, "Evidence added", "Customer", "Photo supplied.", True, [{"id": "photo-1"}])
+    assert client.post(url + "/summary").status_code == 200 and len(calls) == 2
+    assert calls[-1]["activity"][-1]["photo_count"] == 1
+    with db:
+        db.execute("UPDATE form_cases SET status='Completed' WHERE id=?", (cid,))
+    assert client.post(url + "/summary").json["follow_up"] == []

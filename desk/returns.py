@@ -32,6 +32,8 @@ def init(db):
     CREATE TABLE IF NOT EXISTS return_events(id INTEGER PRIMARY KEY, case_id INTEGER NOT NULL REFERENCES form_cases(id),
       event TEXT NOT NULL, actor TEXT NOT NULL, note TEXT NOT NULL, created TEXT NOT NULL,
       public INTEGER NOT NULL, attachments TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS return_summaries(case_id INTEGER PRIMARY KEY REFERENCES form_cases(id),
+      fingerprint TEXT NOT NULL, result TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS warehouse_tasks(case_id INTEGER PRIMARY KEY REFERENCES form_cases(id),
       created TEXT NOT NULL, resolved_at TEXT, finding TEXT);
     CREATE TABLE IF NOT EXISTS refund_journal(id INTEGER PRIMARY KEY, case_id INTEGER NOT NULL REFERENCES form_cases(id),

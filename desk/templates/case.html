@@ -7,6 +7,15 @@
   <p>{{labels[c.reason]}} · Order {{c.order_ref}}</p>
 </div><button type="submit" form="case-editor">Save</button></div>
 
+<section aria-labelledby="summary-title" id="return-summary"{% if live_summary %} data-url="{{ url_for('case_summary', cid=c.id) }}"{% endif %}>
+  <h2 id="summary-title">AI-assisted summary</h2>
+  <p data-issue>{{ brief.issue }}</p>
+  <h3>Follow-up details</h3>
+  <ul data-follow-up{% if not brief.follow_up %} hidden{% endif %}>{% for item in brief.follow_up %}<li>{{ item }}</li>{% endfor %}</ul>
+  <p data-empty{% if brief.follow_up %} hidden{% endif %}>{{ 'Request completed.' if c.status == 'Completed' else 'No additional details flagged.' }}</p>
+  <small role="status" data-source>Based on the return record.</small>
+</section>
+
 <section class="case-editor" aria-labelledby="handling-title">
   <h2 id="handling-title">Request handling</h2>
   <div class="case-indicators"><span class="badge {{c.status|lower|replace(' ','-')}}">{{c.status}}</span>
@@ -45,6 +54,29 @@
 </section>
 <section><h2>Activity</h2><ol class="activity">{% for e in history|reverse %}<li><strong>{{e.event}}</strong> · {{e.actor}}<small><time datetime="{{e.created}}">{{e.created|uk_datetime}}</time></small>{% if e.note and e.event!='Submitted' %}<p class="body">{{e.note}}</p>{% endif %}</li>{% endfor %}</ol></section>
 <script>
+const summaryPanel = document.getElementById('return-summary');
+if (summaryPanel.dataset.url) {
+  const source = summaryPanel.querySelector('[data-source]');
+  source.textContent = 'Preparing AI summary…';
+  fetch(summaryPanel.dataset.url, {method: 'POST'})
+    .then(response => {
+      if (!response.ok) throw new Error();
+      return response.json();
+    })
+    .then(brief => {
+      summaryPanel.querySelector('[data-issue]').textContent = brief.issue;
+      const list = summaryPanel.querySelector('[data-follow-up]');
+      list.replaceChildren(...brief.follow_up.map(text => {
+        const item = document.createElement('li');
+        item.textContent = text;
+        return item;
+      }));
+      list.hidden = !brief.follow_up.length;
+      summaryPanel.querySelector('[data-empty]').hidden = !!brief.follow_up.length;
+      source.textContent = 'Generated from the return record by AI.';
+    })
+    .catch(() => { source.textContent = 'Showing the return record summary. AI is currently unavailable.'; });
+}
 const editor=document.getElementById('case-editor');
 function syncFields(){
   const isWarehouse=editor.elements.assigned_action.value.startsWith('Warehouse:');
